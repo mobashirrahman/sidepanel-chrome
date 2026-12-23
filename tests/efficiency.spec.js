@@ -1,5 +1,5 @@
 const http = require('http');
-const { test, expect, openPanel, openPanelReady } = require('./fixtures');
+const { test, expect, openPanel, openPanelReady, openSeeded } = require('./fixtures');
 
 /**
  * Counts work the panel itself does, so assertions are on behaviour rather than
@@ -74,7 +74,7 @@ test.describe('split-view drag', () => {
   test('measures layout once per drag, not once per pointer event', async ({ page, extensionId }) => {
     const sites = await serveSites(1);
     try {
-      await page.goto(`chrome-extension://${extensionId}/sidepanel.html`);
+      await openSeeded(page, extensionId);
       await page.evaluate((pinned) => chrome.storage.local.set({
         aiProviderHasBeenSet: true,
         pinnedSites: pinned,
@@ -111,7 +111,7 @@ test.describe('split-view drag', () => {
   test('split view still resizes the primary workspace', async ({ page, extensionId }) => {
     const sites = await serveSites(1);
     try {
-      await page.goto(`chrome-extension://${extensionId}/sidepanel.html`);
+      await openSeeded(page, extensionId);
       await page.evaluate((pinned) => chrome.storage.local.set({
         aiProviderHasBeenSet: true,
         pinnedSites: pinned,
@@ -151,7 +151,7 @@ test.describe('split-view drag', () => {
 
 test.describe('pin picker search', () => {
   test('render count does not scale with keystrokes', async ({ page, extensionId }) => {
-    await page.goto(`chrome-extension://${extensionId}/sidepanel.html`);
+    await openSeeded(page, extensionId);
     // Pin something first so startup does not write default pins mid-measurement.
     await page.evaluate(() => chrome.storage.local.set({
       aiProviderHasBeenSet: true,
@@ -216,7 +216,7 @@ test.describe('pin picker search', () => {
   });
 
   test('already-pinned sites are marked and not re-addable', async ({ page, extensionId }) => {
-    await page.goto(`chrome-extension://${extensionId}/sidepanel.html`);
+    await openSeeded(page, extensionId);
     await page.evaluate(() => chrome.storage.local.set({
       aiProviderHasBeenSet: true,
       pinnedSites: [{ url: 'https://github.com/', title: 'GitHub' }],
@@ -233,7 +233,7 @@ test.describe('pin picker search', () => {
   });
 
   test('adding from the picker updates the pinned state', async ({ page, extensionId }) => {
-    await page.goto(`chrome-extension://${extensionId}/sidepanel.html`);
+    await openSeeded(page, extensionId);
     await page.evaluate(() => chrome.storage.local.set({
       aiProviderHasBeenSet: true,
       pinnedSites: [],
@@ -256,7 +256,7 @@ test.describe('pin picker search', () => {
 
 test.describe('nav strip renders', () => {
   test('adding one site rebuilds the strip once', async ({ page, extensionId }) => {
-    await page.goto(`chrome-extension://${extensionId}/sidepanel.html`);
+    await openSeeded(page, extensionId);
     await page.evaluate(() => chrome.storage.local.set({
       aiProviderHasBeenSet: true,
       pinnedSites: [],
@@ -279,7 +279,7 @@ test.describe('nav strip renders', () => {
   });
 
   test('deleting a site rebuilds the strip once, not twice', async ({ page, extensionId }) => {
-    await page.goto(`chrome-extension://${extensionId}/sidepanel.html`);
+    await openSeeded(page, extensionId);
     await page.evaluate(() => chrome.storage.local.set({
       aiProviderHasBeenSet: true,
       pinnedSites: [
@@ -313,7 +313,7 @@ test.describe('nav strip renders', () => {
   });
 
   test('cancelling the confirm keeps the site', async ({ page, extensionId }) => {
-    await page.goto(`chrome-extension://${extensionId}/sidepanel.html`);
+    await openSeeded(page, extensionId);
     await page.evaluate(() => chrome.storage.local.set({
       aiProviderHasBeenSet: true,
       pinnedSites: [{ url: 'https://a.example/', title: 'A' }],
@@ -337,7 +337,7 @@ test.describe('nav strip renders', () => {
   });
 
   test('hiding a default app asks first, then hides', async ({ page, extensionId }) => {
-    await page.goto(`chrome-extension://${extensionId}/sidepanel.html`);
+    await openSeeded(page, extensionId);
     await page.evaluate(() => chrome.storage.local.set({ aiProviderHasBeenSet: true }));
     await openPanel(page, extensionId);
     await page.waitForTimeout(600);

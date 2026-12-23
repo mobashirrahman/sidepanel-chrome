@@ -5,10 +5,12 @@
  * rewrote response headers and spoofed the User-Agent on every subframe of
  * every page in every tab — not just the frames this panel creates.
  *
- * A static ruleset cannot express "only my frames": DNR's initiatorDomains only
- * accepts real ASCII domains, so a chrome-extension:// origin is not matchable.
- * So these are dynamic rules, keyed on the pinned request domains instead, and
- * rewritten whenever pinnedSites changes.
+ * Matching on the pinned domains alone is not enough either: it would strip the
+ * clickjacking protection of every pinned site for any page in any tab that
+ * frames it. So these are session rules, which (unlike dynamic ones) can also
+ * match on tabIds: -1 is the side panel, plus the tab of a panel opened as its
+ * own window. Session rules are gone after a browser restart, and the panel
+ * reinstalls them before it loads any frame.
  */
 
 const RULE_IDS = {
@@ -92,7 +94,7 @@ function hostnames(pinnedSites, extraUrls) {
   return [...hosts].sort();
 }
 
-function stripFramingHeadersRule(requestDomains) {
+function stripFramingHeadersRule(requestDomains, tabIds) {
   return {
     id: RULE_IDS.stripFramingHeaders,
     priority: 1,
@@ -102,12 +104,13 @@ function stripFramingHeadersRule(requestDomains) {
     },
     condition: {
       requestDomains,
+      tabIds,
       resourceTypes: ['sub_frame'],
     },
   };
 }
 
-function spoofMobileUserAgentRule(requestDomains) {
+function spoofMobileUserAgentRule(requestDomains, tabIds, desktopHosts) {
   return {
     id: RULE_IDS.spoofMobileUserAgent,
     priority: 2,
@@ -128,6 +131,10 @@ function spoofMobileUserAgentRule(requestDomains) {
     },
     condition: {
       requestDomains,
+      // "Show desktop view": leaving these out sends the browser's own user
+      // agent and client hints, which always agree with each other.
+      ...(desktopHosts.length ? { excludedRequestDomains: desktopHosts } : {}),
+      tabIds,
       resourceTypes: ['sub_frame'],
     },
   };
@@ -138,7 +145,7 @@ function spoofMobileUserAgentRule(requestDomains) {
  * itself. main_frame is deliberately excluded: previously this rule rewrote the
  * User-Agent of Instagram opened in a real tab, which is not what anyone wants.
  */
-function spoofInstagramAssetsRule(requestDomains) {
+function spoofInstagramAssetsRule(requestDomains, tabIds, desktopHosts) {
   const domains = requestDomains.filter(
     (d) => d === 'instagram.com' || d.endsWith('.instagram.com')
   );
@@ -158,44 +165,96 @@ function spoofInstagramAssetsRule(requestDomains) {
     },
     condition: {
       requestDomains: domains,
+      ...(desktopHosts.length ? { excludedRequestDomains: desktopHosts } : {}),
+      tabIds,
       resourceTypes: ['sub_frame', 'xmlhttprequest', 'script', 'stylesheet', 'image', 'media', 'font', 'other'],
     },
   };
 }
 
-/**
- * Rewrites the dynamic ruleset to match the frames this panel creates: pinned
- * sites plus the AI provider and search engine, which live in their own
- * frames but are never part of pinnedSites.
- *
- * Accepts either the legacy pinned-sites array or
- * { pinnedSites, aiProvider, defaultSearchEngine }.
- */
-async function sync(sources) {
+/** Tabs showing the panel as a page of its own (window mode, or the tests). */
+async function panelTabIds() {
+  const contexts = await chrome.runtime.getContexts({ contextTypes: ['TAB'] });
+  const panelUrl = chrome.runtime.getURL('sidepanel.html');
+  return contexts
+    .filter((c) => c.tabId >= 0 && (c.documentUrl || '').startsWith(panelUrl))
+    .map((c) => c.tabId);
+}
+
+async function writeRules(sources) {
   const pinnedSites = Array.isArray(sources) ? sources : sources?.pinnedSites;
   const extraUrls = Array.isArray(sources)
     ? []
     : [sources?.aiProvider, sources?.defaultSearchEngine].filter(Boolean);
+  const desktopHosts = (!Array.isArray(sources) && sources?.desktopSites) || [];
   const requestDomains = hostnames(pinnedSites, extraUrls);
   // Media hosts stay on their desktop player (see DESKTOP_UA_HOSTS), so keep
   // them out of the mobile-UA rule while still stripping framing headers.
   const mobileDomains = requestDomains.filter((d) => !isDesktopUaHost(d));
 
-  const addRules = requestDomains.length
-    ? [
-        stripFramingHeadersRule(requestDomains),
-        mobileDomains.length ? spoofMobileUserAgentRule(mobileDomains) : null,
-        spoofInstagramAssetsRule(requestDomains),
-      ].filter(Boolean)
-    : [];
-
   try {
-    await chrome.declarativeNetRequest.updateDynamicRules({
+    const tabIds = [-1, ...await panelTabIds()];
+    await chrome.declarativeNetRequest.updateSessionRules({
       removeRuleIds: ALL_RULE_IDS,
-      addRules,
+      addRules: requestDomains.length
+        ? [
+            stripFramingHeadersRule(requestDomains, tabIds),
+            mobileDomains.length ? spoofMobileUserAgentRule(mobileDomains, tabIds, desktopHosts) : null,
+            spoofInstagramAssetsRule(requestDomains, tabIds, desktopHosts),
+          ].filter(Boolean)
+        : [],
     });
   } catch (error) {
     console.error('Error syncing framing rules:', error);
+  }
+}
+
+let pending = Promise.resolve();
+
+/**
+ * Rewrites the ruleset to match the frames this panel creates: pinned sites
+ * plus the AI provider and search engine, which live in their own frames but
+ * are never part of pinnedSites. Calls run in order, so the last one wins.
+ *
+ * Accepts either the legacy pinned-sites array or
+ * { pinnedSites, aiProvider, defaultSearchEngine, desktopSites }.
+ */
+function sync(sources) {
+  pending = pending.then(() => writeRules(sources));
+  return pending;
+}
+
+const RULE_KEYS = ['pinnedSites', 'aiProvider', 'defaultSearchEngine', 'desktopSites'];
+let ruleFallbacks = {};
+
+/**
+ * Brings the rules in line with storage. Await this before pointing a frame at
+ * a site that was only just saved: loading first races the rule, and the site
+ * then refuses to be framed or gets the wrong user agent.
+ */
+async function refresh() {
+  try {
+    const stored = await chrome.storage.local.get(RULE_KEYS);
+    await sync({
+      pinnedSites: stored.pinnedSites || [],
+      aiProvider: stored.aiProvider || ruleFallbacks.aiProvider,
+      defaultSearchEngine: stored.defaultSearchEngine || ruleFallbacks.defaultSearchEngine,
+      desktopSites: stored.desktopSites || [],
+    });
+  } catch (error) {
+    console.error('Error reading framed sites for rules:', error);
+  }
+}
+
+/** Up to 1.2.0 the rules were dynamic: persistent, and active in every tab. */
+async function removeLegacyRules() {
+  try {
+    const old = await chrome.declarativeNetRequest.getDynamicRules();
+    if (old.length) {
+      await chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds: old.map((r) => r.id) });
+    }
+  } catch (error) {
+    console.error('Error removing old framing rules:', error);
   }
 }
 
@@ -203,31 +262,16 @@ async function sync(sources) {
  * Seeds from current storage and keeps up with every writer of the framed
  * URLs, including the background context menu and the welcome modals.
  * `fallbacks` covers first run, before the welcome flow has stored anything.
+ * Resolves once the rules are in place.
  */
 function install(fallbacks) {
-  const KEYS = ['pinnedSites', 'aiProvider', 'defaultSearchEngine'];
-
-  const readAndSync = () => {
-    chrome.storage.local.get(KEYS, (result) => {
-      if (chrome.runtime.lastError) {
-        console.error('Error reading framed sites for rules:', chrome.runtime.lastError);
-        return;
-      }
-      sync({
-        pinnedSites: result.pinnedSites || [],
-        aiProvider: result.aiProvider || fallbacks?.aiProvider,
-        defaultSearchEngine: result.defaultSearchEngine || fallbacks?.defaultSearchEngine,
-      });
-    });
-  };
-
-  readAndSync();
-
+  ruleFallbacks = fallbacks || {};
   chrome.storage.onChanged.addListener((changes, namespace) => {
-    if (namespace === 'local' && KEYS.some((k) => changes[k])) {
-      readAndSync();
-    }
+    if (namespace === 'local' && RULE_KEYS.some((k) => changes[k])) refresh();
   });
+  return refresh();
 }
 
-globalThis.SidekickFrameRules = { install, sync, hostnames, registrableDomain, RULE_IDS, isDesktopUaHost };
+globalThis.SidekickFrameRules = {
+  install, refresh, sync, removeLegacyRules, hostnames, registrableDomain, RULE_IDS, isDesktopUaHost,
+};

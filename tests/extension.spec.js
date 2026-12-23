@@ -2,7 +2,7 @@ const http = require('http');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { test, expect, openPanel, liveFrames, chromium, EXTENSION_PATH } = require('./fixtures');
+const { test, expect, openPanel, openSeeded, liveFrames, chromium, EXTENSION_PATH } = require('./fixtures');
 
 const LAUNCH_ARGS = [
   `--disable-extensions-except=${EXTENSION_PATH}`,
@@ -38,7 +38,7 @@ test.describe('RAM budget', () => {
     const { port } = server.address();
 
     const urls = Array.from({ length: 5 }, (_, i) => `http://127.0.0.1:${port}/site-${i}`);
-    await page.goto(`chrome-extension://${extensionId}/sidepanel.html`);
+    await openSeeded(page, extensionId);
     await page.evaluate((pinned) => chrome.storage.local.set({
       pinnedSites: pinned,
       aiProviderHasBeenSet: true,
@@ -135,13 +135,19 @@ test.describe('privacy', () => {
 });
 
 test.describe('declarativeNetRequest scoping', () => {
-  test('no static rulesets are enabled', async ({ serviceWorker }) => {
+  test('no static or persistent rulesets are enabled', async ({ serviceWorker }) => {
     // A blanket static ruleset would silently rewrite headers for every subframe
-    // in every tab. getDynamicRules() alone cannot see one, so assert on this too.
+    // in every tab. getSessionRules() alone cannot see one, so assert on this too.
     const enabled = await serviceWorker.evaluate(() =>
       chrome.declarativeNetRequest.getEnabledRulesets()
     );
     expect(enabled).toEqual([]);
+
+    // Dynamic rules cannot be limited to the panel, so none may be left behind.
+    const dynamic = await serviceWorker.evaluate(() =>
+      chrome.declarativeNetRequest.getDynamicRules()
+    );
+    expect(dynamic).toEqual([]);
   });
 
   test('does not match subframes belonging to unrelated sites', async ({ page, serviceWorker, extensionId }) => {
@@ -205,7 +211,7 @@ test.describe('declarativeNetRequest scoping', () => {
 
     // The storage listener resyncs asynchronously; wait for it to land.
     await expect.poll(async () => serviceWorker.evaluate(() =>
-      chrome.declarativeNetRequest.getDynamicRules().then((r) => r.length)
+      chrome.declarativeNetRequest.getSessionRules().then((r) => r.length)
     ), { timeout: 5000 }).toBeGreaterThan(0);
 
     for (const url of ['https://chatgpt.com/', 'https://www.google.com/search?q=test']) {
@@ -225,12 +231,12 @@ test.describe('declarativeNetRequest scoping', () => {
       pinnedSites: [],
     }));
     await expect.poll(async () => serviceWorker.evaluate(() =>
-      chrome.declarativeNetRequest.getDynamicRules().then((r) => r.length)
+      chrome.declarativeNetRequest.getSessionRules().then((r) => r.length)
     ), { timeout: 5000 }).toBeGreaterThan(0);
 
     await page.evaluate(() => chrome.storage.local.set({ aiProvider: 'https://claude.ai/' }));
     await expect.poll(async () => serviceWorker.evaluate(() =>
-      chrome.declarativeNetRequest.getDynamicRules()
+      chrome.declarativeNetRequest.getSessionRules()
         .then((rules) => rules.find((r) => r.id === 1)?.condition.requestDomains ?? [])
     ), { timeout: 5000 }).toContain('claude.ai');
   });
@@ -245,7 +251,7 @@ test.describe('declarativeNetRequest scoping', () => {
     ]));
 
     const rules = await serviceWorker.evaluate(() =>
-      chrome.declarativeNetRequest.getDynamicRules()
+      chrome.declarativeNetRequest.getSessionRules()
     );
 
     expect(rules.length).toBeGreaterThan(0);
@@ -266,13 +272,13 @@ test.describe('declarativeNetRequest scoping', () => {
 
     await page.evaluate(() => globalThis.SidekickFrameRules.sync([{ url: 'https://example.com/' }]));
     let rules = await serviceWorker.evaluate(() =>
-      chrome.declarativeNetRequest.getDynamicRules()
+      chrome.declarativeNetRequest.getSessionRules()
     );
     expect(rules.length).toBeGreaterThan(0);
 
     await page.evaluate(() => globalThis.SidekickFrameRules.sync([]));
     rules = await serviceWorker.evaluate(() =>
-      chrome.declarativeNetRequest.getDynamicRules()
+      chrome.declarativeNetRequest.getSessionRules()
     );
     expect(rules).toEqual([]);
   });
@@ -289,7 +295,7 @@ test.describe('surface', () => {
   });
 
   test('rail icons show a label tooltip on hover', async ({ page, extensionId }) => {
-    await page.goto(`chrome-extension://${extensionId}/sidepanel.html`);
+    await openSeeded(page, extensionId);
     await page.evaluate(() => chrome.storage.local.set({
       aiProviderHasBeenSet: true,
       pinnedSites: [{ url: 'https://example.com/', title: 'Example Site' }],
@@ -305,7 +311,8 @@ test.describe('surface', () => {
     await expect(tip).toHaveText('Example Site');
 
     // Moving off the icon dismisses it again.
-    await page.mouse.move(4, 300);
+    const rail = await page.locator('.nav-strip').boundingBox();
+    await page.mouse.move(rail.x + rail.width / 2, rail.y + rail.height / 2);
     await expect(tip).toBeHidden({ timeout: 3000 });
   });
 
@@ -356,7 +363,7 @@ test.describe('surface', () => {
       await new Promise((r) => server.listen(0, '127.0.0.1', r));
       const url = `http://127.0.0.1:${server.address().port}/x`;
       try {
-        await page.goto(`chrome-extension://${extensionId}/sidepanel.html`);
+        await openSeeded(page, extensionId);
         await page.evaluate((u) => chrome.storage.local.set({
           aiProviderHasBeenSet: true,
           pinnedSites: [{ url: u, title: 'Local' }],
@@ -404,7 +411,7 @@ test.describe('frame rule domains', () => {
         { url: 'https://www.twitch.tv/' },
       ]));
       const rules = await serviceWorker.evaluate(() =>
-        chrome.declarativeNetRequest.getDynamicRules()
+        chrome.declarativeNetRequest.getSessionRules()
       );
       const strip = rules.find((r) => r.id === 1);
       expect(strip.condition.requestDomains).toEqual(['twitch.tv']);
@@ -430,7 +437,7 @@ test.describe('frame rule domains', () => {
       await new Promise((r) => server.listen(0, '127.0.0.1', r));
       const url = `http://127.0.0.1:${server.address().port}/challenge`;
       try {
-        await page.goto(`chrome-extension://${extensionId}/sidepanel.html`);
+        await openSeeded(page, extensionId);
         await page.evaluate((u) => chrome.storage.local.set({
           aiProviderHasBeenSet: true,
           pinnedSites: [{ url: u, title: 'Challenge' }],

@@ -42,10 +42,6 @@
                 <span>Show desktop view</span>
                 <input type="checkbox" id="desktop-toggle" style="pointer-events: none;">
               </div>
-              <div class="bar-menu-item" id="menu-touch">
-                <span>Disable touch mode</span>
-                <input type="checkbox" id="touch-toggle" style="pointer-events: none;">
-              </div>
             </div>
           </div>
 
@@ -144,17 +140,17 @@
       </div>
       <div class="modal-body">
         <div class="settings-section">
-          <h3>Appearance / Copilot and Sidebar</h3>
+          <h3>Open AI Sidekick in</h3>
           <div class="radio-group">
             <label>
-              <input type="radio" name="appearanceMode" value="always" checked>
-              Always on
-              <span class="subtext">Sidebar will always show</span>
+              <input type="radio" name="displayMode" value="panel" checked>
+              Side panel
+              <span class="subtext">Docked next to your tabs</span>
             </label>
             <label>
-              <input type="radio" name="appearanceMode" value="autohidden">
-              Autohidden
-              <span class="subtext">Sidebar will show when using the sidepane</span>
+              <input type="radio" name="displayMode" value="window">
+              Separate window
+              <span class="subtext">For browsers without a side panel, such as Arc</span>
             </label>
           </div>
         </div>
@@ -183,9 +179,9 @@
         <div class="settings-section">
           <h3>Search Engine</h3>
           <select id="search-provider" class="dropdown">
-            <option value="https://www.google.com/search?q=">Google</option>
-            <option value="https://www.bing.com/search?q=">Bing</option>
-            <option value="https://duckduckgo.com/?q=">DuckDuckGo</option>
+            <option value="https://www.google.com/">Google</option>
+            <option value="https://www.bing.com/">Bing</option>
+            <option value="https://duckduckgo.com/">DuckDuckGo</option>
           </select>
         </div>
 

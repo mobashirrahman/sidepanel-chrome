@@ -1,8 +1,66 @@
-importScripts('workspaces.js');
+importScripts('workspaces.js', 'frame-rules.js');
 
-chrome.sidePanel
-  .setPanelBehavior({ openPanelOnActionClick: true })
-  .catch((error) => console.error(error));
+const PANEL_WINDOW_SIZE = { width: 440, height: 860 };
+
+/**
+ * Some Chromium browsers accept every chrome.sidePanel call but never show the
+ * panel (Arc is the known one), and that cannot be detected reliably. So there
+ * is a second way to open the same page, as a window of its own, chosen with
+ * displayMode ('panel' | 'window') and used by itself when the API is missing.
+ */
+function usesWindow(displayMode) {
+  return displayMode === 'window' || !chrome.sidePanel;
+}
+
+function applyDisplayMode(displayMode) {
+  if (!chrome.sidePanel) return;
+  chrome.sidePanel
+    .setOptions({ path: 'sidepanel.html', enabled: !usesWindow(displayMode) })
+    .catch((error) => console.error(error));
+  chrome.sidePanel
+    .setPanelBehavior({ openPanelOnActionClick: !usesWindow(displayMode) })
+    .catch((error) => console.error(error));
+}
+
+async function openPanelWindow() {
+  const url = chrome.runtime.getURL('sidepanel.html');
+  const contexts = await chrome.runtime.getContexts({ contextTypes: ['TAB'] });
+  const existing = contexts.find((c) => (c.documentUrl || '').startsWith(url));
+  if (existing) {
+    await chrome.tabs.update(existing.tabId, { active: true });
+    await chrome.windows.update(existing.windowId, { focused: true });
+    return;
+  }
+  await chrome.windows.create({ url, type: 'popup', ...PANEL_WINDOW_SIZE });
+}
+
+/**
+ * Opens the sidekick the way the user chose. sidePanel.open() only works while
+ * the user gesture lasts, and reading storage first already loses it. So always
+ * ask for the panel right away: in window mode it is disabled and will not show.
+ */
+async function openSidekick(windowId) {
+  const opening = chrome.sidePanel && windowId !== undefined
+    ? chrome.sidePanel.open({ windowId }).then(() => true, () => false)
+    : false;
+  const [panelOpened, { displayMode }] = await Promise.all([
+    opening,
+    chrome.storage.local.get('displayMode'),
+  ]);
+  if (!panelOpened || usesWindow(displayMode)) await openPanelWindow();
+}
+
+globalThis.SidekickBackground = { openSidekick };
+
+chrome.storage.local.get('displayMode').then(({ displayMode }) => applyDisplayMode(displayMode));
+chrome.storage.onChanged.addListener((changes, namespace) => {
+  if (namespace === 'local' && changes.displayMode) applyDisplayMode(changes.displayMode.newValue);
+});
+
+// Only fires when the browser is not opening the side panel by itself.
+chrome.action.onClicked.addListener((tab) => {
+  openSidekick(tab?.windowId).catch((error) => console.error(error));
+});
 
 // The Drop feature was removed; its storage key has no reader left.
 // Removing a missing key is a no-op, so this is safe on every service worker wake.
@@ -13,7 +71,14 @@ chrome.runtime.onInstalled.addListener((details) => {
     chrome.tabs.create({ url: chrome.runtime.getURL('onboarding.html') });
   }
 
+  globalThis.SidekickFrameRules.removeLegacyRules();
+
   chrome.contextMenus.removeAll(() => {
+    chrome.contextMenus.create({
+      id: 'open-in-window',
+      title: 'Open in a separate window',
+      contexts: ['action']
+    });
     chrome.contextMenus.create({
       id: 'pin-to-sidebar',
       title: 'Pin to Sidebar',
@@ -33,16 +98,17 @@ chrome.runtime.onInstalled.addListener((details) => {
 });
 
 chrome.contextMenus.onClicked.addListener((info, tab) => {
+  if (info.menuItemId === 'open-in-window') {
+    openPanelWindow().catch((error) => console.error(error));
+    return;
+  }
+
   if (info.menuItemId === 'pin-to-sidebar') {
     const url = info.pageUrl;
     const title = tab.title || url;
 
     // Pins land in the active workspace; pinnedSites is mirrored there.
     globalThis.SidekickWorkspaces.addPin(url, title);
-
-    // Optionally try to open the side panel if we can (only possible if triggered from action but let's try)
-    // contextMenus don't reliably open the side panel programmaticially in all versions without a user gesture
-    // chrome.sidePanel.open({ windowId: tab.windowId });
   }
 
   if (info.menuItemId === 'ask-ai-selection' || info.menuItemId === 'summarize-page') {
@@ -82,9 +148,7 @@ function handOffToAi(tab, mode) {
       chrome.storage.local.set({
         aiHandoff: { prompt: buildAiPrompt(data, mode), title: data.title, url: data.url, ts: Date.now() },
       }).catch((error) => console.error(error));
-      if (tab.windowId !== undefined) {
-        chrome.sidePanel.open({ windowId: tab.windowId }).catch((error) => console.error(error));
-      }
+      openSidekick(tab.windowId).catch((error) => console.error(error));
     }
   );
 }
@@ -102,9 +166,7 @@ chrome.commands.onCommand.addListener((command, tab) => {
 
   (async () => {
     try {
-      if (tab && tab.windowId !== undefined) {
-        await chrome.sidePanel.open({ windowId: tab.windowId });
-      }
+      if (tab) await openSidekick(tab.windowId);
     } catch (error) {
       console.error(error);
     }

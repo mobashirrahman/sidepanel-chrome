@@ -1,6 +1,8 @@
 const path = require('path');
 const base = require('@playwright/test');
 
+const { expect } = base;
+
 const EXTENSION_PATH = path.join(__dirname, '..');
 
 /**
@@ -49,9 +51,28 @@ async function openPanel(page, extensionId) {
  * can click the nav strip without it swallowing pointer events.
  */
 async function openPanelReady(page, extensionId) {
-  await page.goto(`chrome-extension://${extensionId}/sidepanel.html`);
+  await openSeeded(page, extensionId);
   await page.evaluate(() => chrome.storage.local.set({ aiProviderHasBeenSet: true }));
   return openPanel(page, extensionId);
+}
+
+/**
+ * Opens the panel and waits for first-run seeding to finish. A fresh profile
+ * mints a default workspace asynchronously, and a storage write landing in the
+ * middle of that would be overwritten by the default pins.
+ */
+async function openSeeded(page, extensionId) {
+  await page.goto(`chrome-extension://${extensionId}/sidepanel.html`);
+  await expect.poll(() => page.evaluate(async () => {
+    const s = await chrome.storage.local.get(['workspaces', 'pinnedSites']);
+    return !!(s.workspaces && s.pinnedSites);
+  })).toBe(true);
+}
+
+/** Writes storage the way a returning user would have it. */
+async function seedStorage(page, extensionId, values) {
+  await openSeeded(page, extensionId);
+  await page.evaluate((v) => chrome.storage.local.set({ aiProviderHasBeenSet: true, ...v }), values);
 }
 
 /** Reads the live cross-origin frames the panel is currently holding open. */
@@ -65,9 +86,11 @@ function liveFrames(page) {
 
 module.exports = {
   test,
-  expect: base.expect,
+  expect,
   openPanel,
   openPanelReady,
+  openSeeded,
+  seedStorage,
   liveFrames,
   EXTENSION_PATH,
   chromium: base.chromium,

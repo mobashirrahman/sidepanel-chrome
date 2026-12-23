@@ -18,7 +18,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const aiProviderSelect = document.getElementById('ai-provider');
   const customAiUrlInput = document.getElementById('custom-ai-url');
   const searchProviderSelect = document.getElementById('search-provider');
-  const appearanceRadios = document.getElementsByName('appearanceMode');
+  const displayModeRadios = document.getElementsByName('displayMode');
 
   // Welcome / Search Modals
   const welcomeModal = document.getElementById('welcome-modal');
@@ -54,8 +54,6 @@ document.addEventListener('DOMContentLoaded', () => {
   const menuSummarize = document.getElementById('menu-summarize');
   const menuDesktopBtn = document.getElementById('menu-desktop');
   const desktopToggle = document.getElementById('desktop-toggle');
-  const menuTouchBtn = document.getElementById('menu-touch');
-  const touchToggle = document.getElementById('touch-toggle');
   const barMinimize = document.getElementById('bar-minimize');
   const barClose = document.getElementById('bar-close');
 
@@ -81,7 +79,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Scope the framing-header rules to the frames this panel creates.
   // Fallbacks cover first run, before the welcome flow stores anything.
-  globalThis.SidekickFrameRules?.install({
+  const frameRulesReady = globalThis.SidekickFrameRules.install({
     aiProvider: currentAiProvider,
     defaultSearchEngine,
   });
@@ -90,7 +88,7 @@ document.addEventListener('DOMContentLoaded', () => {
   // before the first rail render below.
   globalThis.SidekickWorkspaces?.ensureState(() => {});
   
-  chrome.storage.local.get(['aiProvider', 'aiProviderHasBeenSet', 'defaultSearchEngine', 'appearanceMode', 'desktopSites', 'hiddenDefaultApps'], (result) => {
+  chrome.storage.local.get(['aiProvider', 'aiProviderHasBeenSet', 'defaultSearchEngine', 'displayMode', 'desktopSites', 'hiddenDefaultApps'], (result) => {
     if (chrome.runtime.lastError) {
       console.error('Error loading settings:', chrome.runtime.lastError);
       return;
@@ -115,17 +113,17 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     if (result.defaultSearchEngine) {
-      defaultSearchEngine = result.defaultSearchEngine;
+      // Settings used to store ".../search?q=" while the first-use dialog stored
+      // the home page, so the two never recognised each other's value.
+      defaultSearchEngine = new URL('/', result.defaultSearchEngine).toString();
       searchProviderSelect.value = defaultSearchEngine;
       // Update search icon URL
       const searchIcon = document.getElementById('search-icon');
       if (searchIcon) searchIcon.dataset.url = defaultSearchEngine;
     }
     
-    if (result.appearanceMode) {
-      for (const radio of appearanceRadios) {
-        if (radio.value === result.appearanceMode) radio.checked = true;
-      }
+    for (const radio of displayModeRadios) {
+      radio.checked = radio.value === (result.displayMode || 'panel');
     }
 
     if (result.desktopSites) {
@@ -145,8 +143,8 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     updateHomeIcon(currentAiProvider);
-    // Pre-load the AI iframe immediately so it's ready before user clicks
-    aiFrame.src = currentAiProvider;
+    // Pre-load the AI iframe so it's ready before the user clicks
+    frameRulesReady.then(() => { aiFrame.src = currentAiProvider; });
     currentViewUrl = currentAiProvider;
     // Show AI frame by default
     aiFrame.style.zIndex = '2';
@@ -721,16 +719,16 @@ document.addEventListener('DOMContentLoaded', () => {
 
   function handleAiProviderChange(newVal) {
     currentAiProvider = newVal;
-    chrome.storage.local.set({ aiProvider: newVal, aiProviderHasBeenSet: true }, () => {
+    chrome.storage.local.set({ aiProvider: newVal, aiProviderHasBeenSet: true }, async () => {
       if (chrome.runtime.lastError) {
         console.error('Error saving AI provider:', chrome.runtime.lastError);
       }
+      await globalThis.SidekickFrameRules.refresh();
+      // Always keep the AI frame warm with the new provider
+      if (currentAiProvider === newVal) aiFrame.src = newVal;
     });
     updateHomeIcon(newVal);
-    // Always keep the AI frame warm with the new provider
-    aiFrame.src = newVal;
-    aiFrame.style.zIndex = '2';
-    iframe.style.zIndex = '1';
+    loadUrl(newVal);
     setActiveIcon(newVal);
   }
 
@@ -763,11 +761,11 @@ document.addEventListener('DOMContentLoaded', () => {
     if (searchIcon) searchIcon.dataset.url = defaultSearchEngine;
   });
 
-  for (const radio of appearanceRadios) {
+  for (const radio of displayModeRadios) {
     radio.addEventListener('change', (e) => {
-      chrome.storage.local.set({ appearanceMode: e.target.value }, () => {
+      chrome.storage.local.set({ displayMode: e.target.value }, () => {
         if (chrome.runtime.lastError) {
-          console.error('Error saving appearance mode:', chrome.runtime.lastError);
+          console.error('Error saving display mode:', chrome.runtime.lastError);
         }
       });
     });
@@ -864,15 +862,18 @@ document.addEventListener('DOMContentLoaded', () => {
 
   searchSaveBtn.addEventListener('click', () => {
     defaultSearchEngine = welcomeSearchProvider.value;
-    chrome.storage.local.set({ defaultSearchEngine });
+    searchProviderSelect.value = defaultSearchEngine;
+    const saved = chrome.storage.local.set({ defaultSearchEngine });
     const searchIcon = document.getElementById('search-icon');
     if (searchIcon) searchIcon.dataset.url = defaultSearchEngine;
     
     searchModal.classList.add('hidden');
     
     // Auto load it
-    setActiveIcon(defaultSearchEngine);
-    loadUrl(defaultSearchEngine);
+    saved.then(() => globalThis.SidekickFrameRules.refresh()).then(() => {
+      setActiveIcon(defaultSearchEngine);
+      loadUrl(defaultSearchEngine);
+    });
   });
 
   // Add/Remove Pin Logic
@@ -1240,15 +1241,32 @@ document.addEventListener('DOMContentLoaded', () => {
     return { text: bodyText.slice(0, 6000), title: document.title, url: location.href };
   }
 
+  // The async clipboard API needs focus, which stays on the web page when the
+  // prompt comes from its context menu. execCommand does not (clipboardWrite).
+  async function copyText(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      const area = document.createElement('textarea');
+      area.value = text;
+      area.style.cssText = 'position:fixed;opacity:0;';
+      document.body.appendChild(area);
+      area.select();
+      const copied = document.execCommand('copy');
+      area.remove();
+      return copied;
+    }
+  }
+
   function consumeAiHandoff(handoff) {
     if (!handoff || !handoff.prompt) return;
     chrome.storage.local.remove('aiHandoff');
     setActiveIcon(currentAiProvider);
     loadUrl(currentAiProvider);
-    navigator.clipboard.writeText(handoff.prompt).then(
-      () => showToast('Prompt copied — paste it into the AI chat.'),
-      () => showToast('AI ready — copy failed, please copy manually.')
-    );
+    copyText(handoff.prompt).then((copied) => showToast(copied
+      ? 'Prompt copied — paste it into the AI chat.'
+      : 'AI ready — copy failed, please copy manually.'));
   }
 
   if (menuSummarize) {
@@ -1292,47 +1310,8 @@ document.addEventListener('DOMContentLoaded', () => {
     window.close();
   });
 
-  // Dynamic DNR rules for Desktop View Mode
-  function updateDesktopModeRulsets(hostname, enable) {
-    chrome.declarativeNetRequest.getDynamicRules((rules) => {
-      // Find existing rule ID for this hostname if it exists
-      const existingRule = rules.find(r => r.condition.urlFilter === `||${hostname}`);
-      
-      if (enable) {
-        if (!existingRule) {
-          // Keep dynamic IDs incremental based on timestamp to avoid collisions
-          const ruleId = Date.now() % 100000 + 10; 
-          chrome.declarativeNetRequest.updateDynamicRules({
-            addRules: [{
-              id: ruleId,
-              priority: 3,
-              action: {
-                type: "modifyHeaders",
-                requestHeaders: [
-                  {
-                    header: "User-Agent",
-                    operation: "set",
-                    value: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36 Edg/124.0.0.0"
-                  }
-                ]
-              },
-              condition: {
-                urlFilter: `||${hostname}`,
-                resourceTypes: ["sub_frame"]
-              }
-            }]
-          });
-        }
-      } else {
-        if (existingRule) {
-          chrome.declarativeNetRequest.updateDynamicRules({
-            removeRuleIds: [existingRule.id]
-          });
-        }
-      }
-    });
-  }
-
+  // The frame rules leave out hosts listed in desktopSites, so the site gets
+  // the browser's own user agent instead of the mobile one.
   menuDesktopBtn.addEventListener('click', () => {
     desktopToggle.checked = !desktopToggle.checked;
     try {
@@ -1343,12 +1322,12 @@ document.addEventListener('DOMContentLoaded', () => {
         desktopSites = desktopSites.filter(h => h !== hostname);
       }
       
-      chrome.storage.local.set({ desktopSites }, () => {
+      chrome.storage.local.set({ desktopSites }, async () => {
         if (chrome.runtime.lastError) {
           console.error('Error saving desktop sites:', chrome.runtime.lastError);
           return;
         }
-        updateDesktopModeRulsets(hostname, desktopToggle.checked);
+        await globalThis.SidekickFrameRules.refresh();
         // Force reload from cache
         const cached = iframeCache.get(currentViewUrl);
         if (cached) { cached.remove(); iframeCache.delete(currentViewUrl); }
@@ -1356,12 +1335,6 @@ document.addEventListener('DOMContentLoaded', () => {
         barMenu.classList.add('hidden');
       });
     } catch {}
-  });
-
-  menuTouchBtn.addEventListener('click', () => {
-    touchToggle.checked = !touchToggle.checked;
-    // Just a placeholder since natively tearing down touch event listeners across an iframe is constrained.
-    setTimeout(() => { barMenu.classList.add('hidden'); }, 300);
   });
 
   // Badge API

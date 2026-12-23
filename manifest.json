@@ -3,6 +3,7 @@
   "version": "1.2.0",
   "description": "Your AI chat companion and multitasking sidebar.",
   "manifest_version": 3,
+  "minimum_chrome_version": "116",
   "icons": {
     "16": "icon16.png",
     "48": "icon48.png",
@@ -17,7 +18,8 @@
     "contextMenus",
     "tabs",
     "scripting",
-    "activeTab"
+    "activeTab",
+    "clipboardWrite"
   ],
   "host_permissions": [
     "<all_urls>"
