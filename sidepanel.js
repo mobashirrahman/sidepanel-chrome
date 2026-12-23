@@ -259,42 +259,6 @@ document.addEventListener('DOMContentLoaded', () => {
     iframeCache.forEach(frame => { frame.style.zIndex = '1'; });
   }
 
-  // Instagram's client app fails its initial route resolution inside cross-site
-  // embeds and parks on its error route, but a subsequent same-document
-  // navigation re-invokes the client router, which then resolves home
-  // correctly. Verified end to end: hard load lands on "Page not found", then
-  // a fragment step (no document reload) fetches PolarisHomeRoot and renders
-  // home; pinning the fragment directly does not work, it must arrive second.
-  const IG_NUDGE_DELAY_MS = 4000;
-  const IG_NUDGE_FRAGMENT = '#sidekick-home';
-
-  function isInstagramUrl(url) {
-    try {
-      const host = new URL(url).hostname;
-      return host === 'instagram.com' || host.endsWith('.instagram.com');
-    } catch {
-      return false;
-    }
-  }
-
-  // Exposed for tests; the hostname check must not match lookalikes.
-  window.SidekickInstagramNudge = { isInstagramUrl };
-
-  function scheduleInstagramNudge(frame) {
-    frame.addEventListener('load', () => {
-      setTimeout(() => {
-        try {
-          // Same-document navigation only: no document reload, so this can
-          // only wake the client router, never restart the boot that failed.
-          // Bail if anything already moved the frame along.
-          const current = new URL(frame.src);
-          if (current.hash) return;
-          frame.src = current.toString() + IG_NUDGE_FRAGMENT;
-        } catch {}
-      }, IG_NUDGE_DELAY_MS);
-    }, { once: true });
-  }
-
   function loadUrl(url) {
     currentViewUrl = url;
     // If loading the AI provider, just bring the ai-frame to front (no reload)
@@ -313,10 +277,6 @@ document.addEventListener('DOMContentLoaded', () => {
     if (isNew) {
       loading.classList.remove('hidden');
       frame.src = url;
-      // Fresh Instagram frames need the post-boot nudge (see above). Cached
-      // frames are deliberately left alone: the user may have navigated in-app
-      // and must not be yanked back home.
-      if (isInstagramUrl(url)) scheduleInstagramNudge(frame);
     }
     frame.style.zIndex = '2';
   }

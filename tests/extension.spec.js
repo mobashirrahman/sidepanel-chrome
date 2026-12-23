@@ -267,6 +267,19 @@ test.describe('declarativeNetRequest scoping', () => {
     expect(strip.condition.requestDomains).toContain('chatgpt.com');
   });
 
+  test('only sites that refuse framed requests are asked for a page', async ({ page, serviceWorker, extensionId }) => {
+    await openPanel(page, extensionId);
+    const pagelike = async (urls) => {
+      await page.evaluate((u) => globalThis.SidekickFrameRules.sync(u.map((url) => ({ url }))), urls);
+      const rules = await serviceWorker.evaluate(() => chrome.declarativeNetRequest.getSessionRules());
+      return rules.filter((r) => r.action.requestHeaders?.some((h) => h.header.toLowerCase() === 'sec-fetch-dest'))
+        .map((r) => r.condition.requestDomains);
+    };
+    expect(await pagelike(['https://www.facebook.com/', 'https://www.instagram.com/', 'https://example.com/']))
+      .toEqual([['facebook.com', 'instagram.com'], ['facebook.com', 'instagram.com']]);
+    expect(await pagelike(['https://example.com/', 'https://notfacebook.com/'])).toEqual([]);
+  });
+
   test('removes rules when nothing is pinned', async ({ page, serviceWorker, extensionId }) => {
     await openPanel(page, extensionId);
 
@@ -326,58 +339,6 @@ test.describe('surface', () => {
       expect(await el.getAttribute('title')).toBeNull();
       expect(await el.getAttribute('data-tip')).toBeTruthy();
     }
-  });
-
-  test.describe('instagram boot nudge', () => {
-    test('hostname matcher is exact', async ({ page, extensionId }) => {
-      await openPanel(page, extensionId);
-      const cases = await page.evaluate(() => {
-        const f = window.SidekickInstagramNudge.isInstagramUrl;
-        return {
-          bare: f('https://instagram.com/'),
-          www: f('https://www.instagram.com/'),
-          deep: f('https://www.instagram.com/p/abc123/'),
-          lookalike: f('https://evilinstagram.com/'),
-          subdomainAttack: f('https://instagram.com.evil.com/'),
-          other: f('https://github.com/'),
-          garbage: f('not a url'),
-        };
-      });
-      expect(cases).toEqual({
-        bare: true,
-        www: true,
-        deep: true,
-        lookalike: false,
-        subdomainAttack: false,
-        other: false,
-        garbage: false,
-      });
-    });
-
-    test('non-instagram frames are never fragmented', async ({ page, extensionId }) => {
-      const http = require('http');
-      const server = http.createServer((req, res) => {
-        res.writeHead(200, { 'Content-Type': 'text/html' });
-        res.end('<!doctype html><title>Local</title><body>hi</body>');
-      });
-      await new Promise((r) => server.listen(0, '127.0.0.1', r));
-      const url = `http://127.0.0.1:${server.address().port}/x`;
-      try {
-        await openSeeded(page, extensionId);
-        await page.evaluate((u) => chrome.storage.local.set({
-          aiProviderHasBeenSet: true,
-          pinnedSites: [{ url: u, title: 'Local' }],
-        }), url);
-        await openPanel(page, extensionId);
-        await page.locator('#pinned-sites-container .app-icon').first().click();
-        // Longer than the nudge delay: the frame must still be fragment-free.
-        await page.waitForTimeout(6000);
-        const src = await page.$eval('.workspace iframe:not([id])', (f) => f.getAttribute('src'));
-        expect(src).toBe(url);
-      } finally {
-        server.close();
-      }
-    });
   });
 
 test.describe('frame rule domains', () => {

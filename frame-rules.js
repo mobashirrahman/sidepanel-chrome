@@ -20,6 +20,7 @@ const RULE_IDS = {
   stripFramingHeaders: 1,
   spoofMobileUserAgent: 2,
   spoofInstagramAssets: 3,
+  loadAsPage: 4,
 };
 
 /** Added to a rule's id for its by-initiator copy. */
@@ -175,6 +176,28 @@ function spoofInstagramAssetsRule(requestDomains, desktopHosts) {
   };
 }
 
+/**
+ * Sites that answer differently when Sec-Fetch-Dest says "iframe", whatever
+ * the framing headers are: Facebook sends an error page with status 400, and
+ * Instagram's app starts on "Page not found".
+ */
+const FRAME_AVERSE_HOSTS = ['facebook.com', 'instagram.com'];
+
+function loadAsPageRule(requestDomains) {
+  const domains = requestDomains.filter((d) => FRAME_AVERSE_HOSTS.includes(d));
+  if (!domains.length) return null;
+
+  return {
+    id: RULE_IDS.loadAsPage,
+    priority: 4,
+    action: {
+      type: 'modifyHeaders',
+      requestHeaders: [{ header: 'Sec-Fetch-Dest', operation: 'set', value: 'document' }],
+    },
+    condition: { requestDomains: domains, resourceTypes: ['sub_frame'] },
+  };
+}
+
 /** Tabs showing the panel as a page of its own (window mode, or the tests). */
 async function panelTabIds() {
   const contexts = await chrome.runtime.getContexts({ contextTypes: ['TAB'] });
@@ -231,6 +254,7 @@ async function writeRules(sources) {
           stripFramingHeadersRule(requestDomains),
           mobileDomains.length ? spoofMobileUserAgentRule(mobileDomains, desktopHosts) : null,
           spoofInstagramAssetsRule(requestDomains, desktopHosts),
+          loadAsPageRule(requestDomains),
         ].filter(Boolean)
       : [];
     const only = (rule, idOffset, condition) => ({
