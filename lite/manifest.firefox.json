@@ -1,0 +1,45 @@
+{
+  "manifest_version": 3,
+  "name": "AI Sidekick",
+  "description": "Your AI chat companion and multitasking sidebar.",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "ai-sidekick@mobashirrahman",
+      "strict_min_version": "140.0",
+      "data_collection_permissions": { "required": ["none"] }
+    }
+  },
+  "icons": { "16": "icon16.png", "48": "icon48.png", "128": "icon128.png" },
+  "permissions": ["storage", "contextMenus", "activeTab", "scripting"],
+  "background": {
+    "scripts": ["workspaces.js", "host.js", "ai-prompt.js", "background.js"]
+  },
+  "sidebar_action": {
+    "default_title": "AI Sidekick",
+    "default_panel": "launcher.html?view=sidebar",
+    "default_icon": { "16": "icon16.png", "48": "icon48.png" }
+  },
+  "action": {
+    "default_title": "AI Sidekick",
+    "default_popup": "launcher.html",
+    "default_icon": { "16": "icon16.png", "48": "icon48.png" }
+  },
+  "commands": {
+    "_execute_sidebar_action": {
+      "suggested_key": { "default": "Alt+Shift+S" },
+      "description": "Open or close the AI Sidekick sidebar"
+    },
+    "next-pin": {
+      "suggested_key": { "default": "Alt+Shift+Period" },
+      "description": "Switch to the next pin"
+    },
+    "prev-pin": {
+      "suggested_key": { "default": "Alt+Shift+Comma" },
+      "description": "Switch to the previous pin"
+    },
+    "go-home": {
+      "suggested_key": { "default": "Alt+Shift+0" },
+      "description": "Open your AI provider"
+    }
+  }
+}

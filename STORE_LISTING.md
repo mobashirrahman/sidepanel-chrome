@@ -16,15 +16,18 @@ Your ultimate AI chat companion and multitasking hub. Access multiple AIs, pinne
 - **Fully Customizable:** Drag and drop icons to reorder your navigation strip, and toggle the visibility of built-in apps via the Settings menu.
 
 ### 🔒 Privacy First
-AI Sidekick is completely free, contains zero ads, and respects your privacy. All your settings and pinned sites are saved locally on your device (`chrome.storage.local`). We do not collect, transmit, or sell any of your data.
+AI Sidekick is completely free, contains zero ads, and respects your privacy. Your settings and pinned sites are stored by your browser, and synced only through your own browser account. We do not collect or sell any of your data.
 
 ---
 
 ## Developer Dashboard: Permissions Justification
 *When submitting, Google will ask you to justify your permissions. Copy and paste this exactly:*
 
-**Storage:** Used to save the user's local settings and pinned websites via `chrome.storage.local`.
-**Tabs:** Used strictly to retrieve the URL and Title of the user's currently active tab when they click the "Pin Current Active Tab" button in the UI. We do not track browsing history.
+**Storage:** Used to save the user's settings and pinned websites, and to sync pinned websites through the user's own browser account.
+**Tabs:** Used to read the URL and title of the active tab when the user pins it or asks for a summary of it, and to focus the extension's own window. We do not track browsing history.
 **SidePanel:** Required to mount and display the extension UI inside the browser's side panel.
-**ContextMenus:** Used to add a right-click menu to the sidebar navigation icons, allowing users to quickly "Unpin" or "Hide" apps.
-**<all_urls>, declarativeNetRequest, and declarativeNetRequestWithHostAccess:** This extension functions as a secondary browser window within the side panel, allowing users to pin and view ANY custom website of their choosing within an iframe. Many modern websites employ `X-Frame-Options: DENY` or `Content-Security-Policy` headers that block iframe rendering. We strictly use DNR to strip these framing restrictions for the specific URLs the user chooses to pin, enabling them to load correctly in the side panel.
+**ContextMenus:** Adds right-click entries to pin a page, summarize it, ask the AI about a selection, and open the sidebar in a separate window.
+**Scripting and ActiveTab:** Used to read the text of the current page, or the selection, only when the user chooses "Summarize page with AI" or "Ask AI about selection".
+**ClipboardWrite:** Copies the prompt built from that text, so the user can paste it into the AI chat.
+**Favicon:** Shows the icons of pinned sites from the browser's local cache, without contacting a third party.
+**<all_urls>, declarativeNetRequest, and declarativeNetRequestWithHostAccess:** This extension functions as a secondary browser window within the side panel, allowing users to pin and view ANY custom website of their choosing within an iframe. Many modern websites employ `X-Frame-Options: DENY` or `Content-Security-Policy` headers that block iframe rendering. We strictly use DNR to strip these framing restrictions for the specific URLs the user chooses to pin, enabling them to load correctly in the side panel. The rules are limited to the extension's own frames (`tabIds`), so pages in normal tabs keep all their protections.
