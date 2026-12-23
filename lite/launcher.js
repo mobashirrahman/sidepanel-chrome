@@ -1,6 +1,7 @@
 const { hasSidebar, HOME_PAGE, reveal } = globalThis.SidekickHost;
 const { CURATED_SITES, AI_PROVIDERS } = globalThis.SidekickSites;
 const Workspaces = globalThis.SidekickWorkspaces;
+const Prompts = globalThis.SidekickPrompts;
 
 const $ = (id) => document.getElementById(id);
 const view = new URLSearchParams(location.search).get('view');
@@ -212,16 +213,15 @@ $('pin-page').addEventListener('click', async () => {
   if (/^https?:/.test(tab?.url || '')) addPin(tab.url, tab.title || tab.url);
   else setStatus('This page cannot be pinned.');
 });
-$('summarize-page').addEventListener('click', async () => {
+async function runOnActiveTab(template, options) {
   reveal(); // during the click, before anything is awaited
   const tab = await activeTab();
-  const prompt = tab ? await globalThis.SidekickPrompt.promptFromTab(tab.id, 'page') : null;
-  if (!prompt) {
-    showPrompt(null);
-    return;
-  }
-  await askBackground({ type: 'deliver', prompt });
-});
+  const prompt = tab ? await Prompts.forTab(tab.id, template, options) : null;
+  if (prompt) await askBackground({ type: 'deliver', prompt });
+  else showPrompt(null);
+}
+$('summarize-page').addEventListener('click', () => runOnActiveTab(Prompts.SUMMARIZE, { wholePage: true }));
+globalThis.SidekickPromptList.mount($('prompts'), isPopup ? (prompt) => runOnActiveTab(prompt.text) : null);
 $('open-home').addEventListener('click', () => open(HOME_PAGE));
 
 // ---------- Start

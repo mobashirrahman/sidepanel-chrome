@@ -102,6 +102,11 @@
       </div>
       
       <div class="nav-bottom">
+        <div class="action-icon" id="prompts-btn" data-tip="Prompts" aria-label="Prompts">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor">
+            <path d="M20 2H4c-1.1 0-2 .9-2 2v18l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm0 14H5.2L4 17.2V4h16v12zM7 7h10v2H7V7zm0 4h7v2H7v-2z"/>
+          </svg>
+        </div>
         <div class="action-icon" id="add-btn" data-tip="Add site" aria-label="Add site">
           <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor">
             <path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/>
@@ -128,6 +133,17 @@
           <button id="confirm-ok" class="primary-btn">Remove</button>
         </div>
       </div>
+    </div>
+  </div>
+
+  <!-- Prompt Library Modal -->
+  <div id="prompts-modal" class="modal-overlay hidden">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h2>Prompts</h2>
+        <button class="close-btn" id="close-prompts" aria-label="Close">&times;</button>
+      </div>
+      <div class="modal-body" id="prompts-body"></div>
     </div>
   </div>
 
@@ -316,6 +332,8 @@
   <script src="frame-rules.js"></script>
   <script src="workspaces.js"></script>
   <script src="sites.js"></script>
+  <script src="prompts.js"></script>
+  <script src="prompt-list.js"></script>
   <script src="sidepanel.js"></script>
 </body>
 </html>

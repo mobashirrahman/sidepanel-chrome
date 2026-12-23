@@ -945,10 +945,8 @@ document.addEventListener('DOMContentLoaded', () => {
     if (e.key === 'Enter' && pinUrlInput.value.trim()) addPin(pinUrlInput.value);
   });
   addCurrentTabBtn.addEventListener('click', () => {
-    chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-      if (tabs[0]) {
-        addPin(tabs[0].url, tabs[0].title);
-      }
+    activeTab().then((tab) => {
+      if (tab) addPin(tab.url, tab.title);
     });
   });
 
@@ -1201,12 +1199,6 @@ document.addEventListener('DOMContentLoaded', () => {
     toastTimer = setTimeout(() => toast.classList.add('hidden'), ms);
   }
 
-  // Self-contained for chrome.scripting: no closures or outside references.
-  function extractPageText() {
-    const bodyText = (document.body && document.body.innerText) || '';
-    return { text: bodyText.slice(0, 6000), title: document.title, url: location.href };
-  }
-
   // The async clipboard API needs focus, which stays on the web page when the
   // prompt comes from its context menu. execCommand does not (clipboardWrite).
   async function copyText(text) {
@@ -1278,12 +1270,27 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 
   let lastHandoffTs = 0;
+  const HANDOFF_LIFETIME_MS = 2 * 60 * 1000;
 
   async function consumeAiHandoff(handoff) {
     // A handoff that opens the panel can arrive twice: read and as a change.
-    if (!handoff || !handoff.prompt || handoff.ts === lastHandoffTs) return;
+    if (!handoff || handoff.ts === lastHandoffTs) return;
+    // Left behind by a panel that never opened: do not surprise anyone with it.
+    if (Date.now() - handoff.ts > HANDOFF_LIFETIME_MS) {
+      chrome.storage.local.remove('aiHandoff');
+      return;
+    }
+    // Several windows can each have a side panel open: only the one next to
+    // the page takes it.
+    const win = await chrome.windows.getCurrent();
+    if (handoff.windowId !== undefined && win.type === 'normal' && win.id !== handoff.windowId) return;
+    if (handoff.ts === lastHandoffTs) return;
     lastHandoffTs = handoff.ts;
     chrome.storage.local.remove('aiHandoff');
+    if (!handoff.prompt) {
+      showToast('There is no text to read here.');
+      return;
+    }
     setActiveIcon(currentAiProvider);
     loadUrl(currentAiProvider);
     showToast('Adding your prompt to the AI chat…', FILL_TIMEOUT_MS);
@@ -1296,36 +1303,35 @@ document.addEventListener('DOMContentLoaded', () => {
       : 'AI ready — copy failed, please copy manually.');
   }
 
-  if (menuSummarize) {
-    menuSummarize.addEventListener('click', () => {
-      barMenu.classList.add('hidden');
-      chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-        const tab = tabs && tabs[0];
-        if (!tab || !/^https?:\/\//.test(tab.url || '')) {
-          showToast('Open a web page first, then summarize.');
-          return;
-        }
-        chrome.scripting.executeScript(
-          { target: { tabId: tab.id }, func: extractPageText },
-          (results) => {
-            if (chrome.runtime.lastError || !results || !results[0] || !results[0].result) {
-              showToast('Could not read this page.');
-              return;
-            }
-            const data = results[0].result;
-            if (!data.text) {
-              showToast('Nothing readable on this page.');
-              return;
-            }
-            consumeAiHandoff({
-              prompt: `Summarize the key points from "${data.title || 'this page'}" (${data.url}):\n\n"""\n${data.text}\n"""`,
-              ts: Date.now(),
-            });
-          }
-        );
-      });
-    });
+  /** The page the user is looking at, also when the panel is its own window. */
+  async function activeTab() {
+    const win = await chrome.windows.getLastFocused({ populate: true, windowTypes: ['normal'] });
+    return win.tabs?.find((t) => t.active);
   }
+
+  async function runOnActiveTab(template, options) {
+    const tab = await activeTab().catch(() => null);
+    if (!tab || !/^https?:\/\//.test(tab.url || '')) {
+      showToast('Open a web page first.');
+      return;
+    }
+    consumeAiHandoff({ prompt: await globalThis.SidekickPrompts.forTab(tab.id, template, options), ts: Date.now() });
+  }
+
+  menuSummarize.addEventListener('click', () => {
+    barMenu.classList.add('hidden');
+    runOnActiveTab(globalThis.SidekickPrompts.SUMMARIZE, { wholePage: true });
+  });
+
+  // Prompt library
+  const promptsModal = document.getElementById('prompts-modal');
+  const closePrompts = () => promptsModal.classList.add('hidden');
+  document.getElementById('prompts-btn').addEventListener('click', () => promptsModal.classList.remove('hidden'));
+  document.getElementById('close-prompts').addEventListener('click', closePrompts);
+  globalThis.SidekickPromptList.mount(document.getElementById('prompts-body'), (prompt) => {
+    closePrompts();
+    runOnActiveTab(prompt.text);
+  });
 
   barMinimize.addEventListener('click', () => {
     loadUrl(currentAiProvider);

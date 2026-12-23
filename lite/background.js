@@ -1,16 +1,16 @@
 // Safari runs this as a service worker, Firefox as an event page that already
 // loaded these files through the manifest.
 if (typeof importScripts === 'function') {
-  importScripts('workspaces.js', 'sites.js', 'host.js', 'ai-prompt.js');
+  importScripts('workspaces.js', 'sites.js', 'prompts.js', 'host.js', 'ai-prompt.js');
 }
 
-chrome.runtime.onInstalled.addListener(() => {
-  chrome.contextMenus.removeAll(() => {
-    chrome.contextMenus.create({ id: 'pin-page', title: 'Pin to AI Sidekick', contexts: ['page'] });
-    chrome.contextMenus.create({ id: 'ask-selection', title: 'Ask AI about selection', contexts: ['selection'] });
-    chrome.contextMenus.create({ id: 'summarize-page', title: 'Summarize page with AI', contexts: ['page'] });
-  });
-});
+const syncMenus = () => globalThis.SidekickPrompts.syncMenus([
+  { id: 'pin-page', title: 'Pin to AI Sidekick', contexts: ['page'] },
+  { id: 'ask-ai-selection', title: 'Ask AI about selection', contexts: ['selection'] },
+  { id: 'summarize-page', title: 'Summarize page with AI', contexts: ['page'] },
+]);
+chrome.runtime.onInstalled.addListener(syncMenus);
+globalThis.SidekickPrompts.onChange(syncMenus);
 
 chrome.contextMenus.onClicked.addListener((info, tab) => {
   if (!tab || !/^https?:/.test(info.pageUrl || '')) return;
@@ -20,10 +20,10 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
     return;
   }
 
+  if (!globalThis.SidekickPrompts.isPromptMenu(info.menuItemId)) return;
   globalThis.SidekickHost.reveal();
   (async () => {
-    const mode = info.menuItemId === 'ask-selection' ? 'selection' : 'page';
-    const prompt = await globalThis.SidekickPrompt.promptFromTab(tab.id, mode);
+    const prompt = await globalThis.SidekickPrompts.forMenuClick(info, tab.id);
     await globalThis.SidekickPrompt.deliver(prompt, tab.windowId);
   })().catch((error) => console.error(error));
 });

@@ -79,8 +79,30 @@ test('a prompt that opens the panel is filled in too', async ({ page, extensionI
   await seedStorage(page, extensionId, { aiProvider: 'https://chatgpt.com/', pinnedSites: [] });
   await page.goto('about:blank');
   const [worker] = page.context().serviceWorkers();
-  await worker.evaluate((p) => chrome.storage.local.set({ aiHandoff: { prompt: p, ts: 1 } }), PROMPT);
+  await worker.evaluate((p) => chrome.storage.local.set({ aiHandoff: { prompt: p, ts: Date.now() } }), PROMPT);
   await openPanel(page, extensionId);
+  await expect(aiFrame(page).locator('textarea')).toHaveValue(PROMPT);
+});
+
+test('drops a prompt that was left behind long ago', async ({ page, extensionId }) => {
+  await start(page, extensionId);
+  await page.evaluate(() => chrome.storage.local.set({ aiHandoff: { prompt: 'old page text', ts: Date.now() - 3600e3 } }));
+  await expect.poll(() => page.evaluate(() => chrome.storage.local.get('aiHandoff'))).toEqual({});
+  await expect(aiFrame(page).locator('textarea')).toHaveValue('');
+});
+
+test('only the panel in the same window takes a prompt', async ({ page, extensionId }) => {
+  await start(page, extensionId);
+  await page.evaluate(async (p) => {
+    const { id } = await chrome.windows.getCurrent();
+    await chrome.storage.local.set({ aiHandoff: { prompt: p, windowId: id + 1, ts: Date.now() } });
+  }, PROMPT);
+  await page.waitForTimeout(1000);
+  await expect(aiFrame(page).locator('textarea')).toHaveValue('');
+  await page.evaluate(async (p) => {
+    const { id } = await chrome.windows.getCurrent();
+    await chrome.storage.local.set({ aiHandoff: { prompt: p, windowId: id, ts: Date.now() } });
+  }, PROMPT);
   await expect(aiFrame(page).locator('textarea')).toHaveValue(PROMPT);
 });
 

@@ -1,4 +1,4 @@
-importScripts('workspaces.js', 'frame-rules.js');
+importScripts('workspaces.js', 'frame-rules.js', 'prompts.js');
 
 const PANEL_WINDOW_SIZE = { width: 440, height: 860 };
 
@@ -66,6 +66,14 @@ chrome.action.onClicked.addListener((tab) => {
 // Removing a missing key is a no-op, so this is safe on every service worker wake.
 chrome.storage.local.remove('drops').catch((error) => console.error(error));
 
+const syncMenus = () => globalThis.SidekickPrompts.syncMenus([
+  { id: 'open-in-window', title: 'Open in a separate window', contexts: ['action'] },
+  { id: 'pin-to-sidebar', title: 'Pin to Sidebar', contexts: ['page'] },
+  { id: 'ask-ai-selection', title: 'Ask AI about selection', contexts: ['selection'] },
+  { id: 'summarize-page', title: 'Summarize page with AI', contexts: ['page'] },
+]);
+globalThis.SidekickPrompts.onChange(syncMenus);
+
 chrome.runtime.onInstalled.addListener((details) => {
   if (details.reason === 'install') {
     chrome.tabs.create({ url: chrome.runtime.getURL('onboarding.html') });
@@ -73,28 +81,7 @@ chrome.runtime.onInstalled.addListener((details) => {
 
   globalThis.SidekickFrameRules.removeLegacyRules();
 
-  chrome.contextMenus.removeAll(() => {
-    chrome.contextMenus.create({
-      id: 'open-in-window',
-      title: 'Open in a separate window',
-      contexts: ['action']
-    });
-    chrome.contextMenus.create({
-      id: 'pin-to-sidebar',
-      title: 'Pin to Sidebar',
-      contexts: ['page']
-    });
-    chrome.contextMenus.create({
-      id: 'ask-ai-selection',
-      title: 'Ask AI about selection',
-      contexts: ['selection']
-    });
-    chrome.contextMenus.create({
-      id: 'summarize-page',
-      title: 'Summarize page with AI',
-      contexts: ['page']
-    });
-  });
+  syncMenus();
 });
 
 chrome.contextMenus.onClicked.addListener((info, tab) => {
@@ -111,46 +98,19 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
     globalThis.SidekickWorkspaces.addPin(url, title);
   }
 
-  if (info.menuItemId === 'ask-ai-selection' || info.menuItemId === 'summarize-page') {
-    handOffToAi(tab, info.menuItemId === 'ask-ai-selection' ? 'selection' : 'page');
-  }
+  if (globalThis.SidekickPrompts.isPromptMenu(info.menuItemId)) handOffToAi(info, tab);
 });
 
-// Self-contained: chrome.scripting serializes this into the tab, so no
-// closures or outside references allowed.
-function extractForAi(mode) {
-  const selection = (window.getSelection && window.getSelection().toString() || '').trim();
-  if (mode === 'selection' && selection) {
-    return { text: selection.slice(0, 6000), title: document.title, url: location.href };
-  }
-  const bodyText = (document.body && document.body.innerText) || '';
-  return { text: bodyText.slice(0, 6000), title: document.title, url: location.href };
-}
-
-function buildAiPrompt(data, mode) {
-  const head = mode === 'selection' ? 'Explain the following excerpt' : 'Summarize the key points';
-  return `${head} from "${data.title || 'this page'}" (${data.url}):\n\n"""\n${data.text}\n"""`;
-}
-
-// Reads the tab, stashes a prompt handoff, and opens the panel. The panel
-// consumes the handoff (copies it to the clipboard and focuses the AI
-// provider) because clipboard writes from a service worker are unreliable.
-function handOffToAi(tab, mode) {
+// Builds the prompt and leaves it for the panel, which puts it into the AI
+// page. The panel opens first, while the click still counts as a user gesture.
+function handOffToAi(info, tab) {
   if (!tab || !tab.id || !/^https?:\/\//.test(tab.url || '')) return;
-  chrome.scripting.executeScript(
-    { target: { tabId: tab.id }, func: extractForAi, args: [mode] },
-    (results) => {
-      if (chrome.runtime.lastError || !results || !results[0] || !results[0].result) {
-        return;
-      }
-      const data = results[0].result;
-      if (!data.text) return;
-      chrome.storage.local.set({
-        aiHandoff: { prompt: buildAiPrompt(data, mode), title: data.title, url: data.url, ts: Date.now() },
-      }).catch((error) => console.error(error));
-      openSidekick(tab.windowId).catch((error) => console.error(error));
-    }
-  );
+  openSidekick(tab.windowId).catch((error) => console.error(error));
+  globalThis.SidekickPrompts.forMenuClick(info, tab.id)
+    .then((prompt) => chrome.storage.local.set({
+      aiHandoff: { prompt, windowId: tab.windowId, ts: Date.now() },
+    }))
+    .catch((error) => console.error(error));
 }
 
 // Keyboard shortcuts (see manifest commands). A shortcut counts as a user

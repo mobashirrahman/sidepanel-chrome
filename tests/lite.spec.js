@@ -165,3 +165,17 @@ test.describe('auto-fill', () => {
     await expect(companion.locator('#prompt-text')).toHaveValue('hello', { timeout: 14000 });
   });
 });
+
+test('prompts can be edited in the launcher, but run only from the popup', async ({ launcher, worker }) => {
+  await launcher.locator('#prompts-section summary').click();
+  await launcher.locator('.prompt-new').click();
+  await launcher.locator('.prompt-title').fill('French');
+  await launcher.locator('.prompt-text').fill('Translate into French.');
+  await launcher.locator('.prompt-save').click();
+  await expect(launcher.locator('.prompt-list li')).toHaveCount(6);
+  await expect(launcher.locator('.prompt-list button.prompt-run')).toHaveCount(0);
+
+  await launcher.goto(new URL('launcher.html', worker.url()).toString());
+  await launcher.locator('#prompts-section summary').click();
+  await expect(launcher.locator('.prompt-list button.prompt-run').last()).toHaveText('French');
+});

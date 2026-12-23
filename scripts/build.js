@@ -10,7 +10,7 @@ const ROOT = path.join(__dirname, '..');
 const DIST = path.join(ROOT, 'dist');
 const ICONS = ['icon16.png', 'icon48.png', 'icon128.png'];
 const LITE = [
-  'workspaces.js', 'sites.js', 'fill.js', 'sidepanel.css', ...ICONS,
+  'workspaces.js', 'sites.js', 'fill.js', 'prompts.js', 'prompt-list.js', 'sidepanel.css', ...ICONS,
   'lite/host.js', 'lite/auto-fill.js', 'lite/ai-prompt.js', 'lite/background.js',
   'lite/launcher.html', 'lite/launcher.css', 'lite/launcher.js',
 ];
@@ -20,7 +20,7 @@ const EDITIONS = {
     manifest: 'manifest.json',
     files: [
       'background.js', 'frame-rules.js', 'workspaces.js', 'sites.js',
-      'fill.js', 'panel-fill.js', 'sidepanel.html', 'sidepanel.css', 'sidepanel.js',
+      'fill.js', 'panel-fill.js', 'prompts.js', 'prompt-list.js', 'sidepanel.html', 'sidepanel.css', 'sidepanel.js',
       'onboarding.html', 'onboarding.js', ...ICONS,
     ],
   },

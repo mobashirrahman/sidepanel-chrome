@@ -1039,3 +1039,19 @@ iframe {
     transition-delay: 0ms !important;
   }
 }
+
+/* Prompt library (shared by the panel and the launcher) */
+#prompts-body .subtext, #prompts .subtext { display: block; margin-left: 0; }
+.prompt-list { list-style: none; margin: 10px 0; }
+.prompt-list li { display: flex; align-items: center; }
+.prompt-run, .prompt-edit {
+  font: inherit; font-size: 14px; color: inherit; background: none; border: 0; border-radius: 6px; padding: 8px;
+}
+.prompt-run { flex: 1; min-width: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prompt-edit { color: var(--subtext-color); font-size: 12px; }
+button.prompt-run, .prompt-edit { cursor: pointer; }
+button.prompt-run:hover, .prompt-edit:hover { background: var(--icon-hover-bg); }
+button.prompt-run:focus-visible, .prompt-edit:focus-visible { outline: 2px solid var(--ring-color); }
+.prompt-form { display: flex; flex-direction: column; gap: 10px; }
+.prompt-form .text-input { width: 100%; }
+.prompt-form textarea { resize: vertical; font-family: inherit; }

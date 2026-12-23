@@ -11,13 +11,14 @@ We **do not** collect, receive, or sell any personal user data. The only page co
 ## 2. Storage
 Your data is stored by your browser, on your device. This includes:
 - Your pinned websites, their custom URLs, and your workspaces.
+- Your saved prompts, which stay on this device.
 - Your preferences (such as your chosen default AI provider, search engine, and app visibility settings).
 
 **Sync:** pinned websites and workspaces are also saved to your browser's own sync storage. If you have browser sync turned on, your browser vendor (for example Google or Mozilla) copies them between your devices under your account. We have no access to that data. Turn off extension sync in your browser to keep it on one device.
 
 If you uninstall the extension, the data stored on that device is deleted by your browser.
 
-**Page text:** when you choose "Summarize page with AI" or "Ask AI about selection", and only then, the extension reads up to 6,000 characters of that page or selection to build a prompt. It then places that prompt in the message box of the AI service you chose as your home AI, which makes the text available to that service. The extension never presses send: you review the prompt and send it yourself. If the message box cannot be found, the prompt is copied to your clipboard or shown for you to copy instead. The prompt is not kept after that.
+**Page text:** when you choose "Summarize page with AI", "Ask AI about selection" or one of your saved prompts, and only then, the extension reads up to 6,000 characters of that page or selection to build a prompt. It then places that prompt in the message box of the AI service you chose as your home AI, which makes the text available to that service. The extension never presses send: you review the prompt and send it yourself. If the message box cannot be found, the prompt is copied to your clipboard or shown for you to copy instead. The prompt is not kept after that.
 
 **Site icons:** the Firefox and Safari versions load the icon of each site you pinned from that site.
 
@@ -26,7 +27,7 @@ AI Sidekick requires certain permissions to function correctly. The Firefox and 
 
 - **`storage`**: Used to save your settings and pinned sites, as described above.
 - **`contextMenus`**: Adds the right-click entries for pinning, summarizing and asking about a selection.
-- **`scripting` and `activeTab`**: Used to read the page text when you ask for a summary or ask about a selection.
+- **`scripting` and `activeTab`**: Used to read the page text when you ask for a summary, ask about a selection, or run a saved prompt.
 - **Access to the listed AI sites**: Used to place the prompt in their message box. The extension does not read your conversations.
 - **`clipboardWrite`**: Used to copy the prompt when it cannot be placed in the message box.
 - **`favicon`**: Used to show site icons from the browser's own cache.
