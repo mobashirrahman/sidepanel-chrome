@@ -3,17 +3,39 @@
  * sidebar neither has. It covers the logic, not Safari's own behaviour.
  */
 const http = require('http');
+const https = require('https');
 const path = require('path');
 const { test: base, expect, chromium } = require('@playwright/test');
+
+const selfSigned = require('./self-signed');
 
 const ROOT = path.join(__dirname, '..');
 
 const test = base.extend({
-  context: async ({}, use) => {
+  /** Stands in for https://chatgpt.com, which auto-fill knows. */
+  ai: async ({}, use) => {
+    const ai = { body: '<textarea rows="4" cols="40"></textarea>' };
+    const server = https.createServer(selfSigned(), (req, res) => {
+      res.writeHead(200, { 'Content-Type': 'text/html' });
+      res.end(`<!doctype html><title>AI</title>${ai.body}`);
+    });
+    await new Promise((r) => server.listen(0, '127.0.0.1', r));
+    ai.port = server.address().port;
+    await use(ai);
+    server.close();
+    server.closeAllConnections();
+  },
+  context: async ({ ai }, use) => {
     const dir = path.join(ROOT, 'dist', 'safari');
     const context = await chromium.launchPersistentContext('', {
       channel: 'chromium',
-      args: [`--disable-extensions-except=${dir}`, `--load-extension=${dir}`],
+      args: [
+        `--disable-extensions-except=${dir}`,
+        `--load-extension=${dir}`,
+        '--no-proxy-server',
+        '--ignore-certificate-errors',
+        `--host-resolver-rules=MAP chatgpt.com:443 127.0.0.1:${ai.port}`,
+      ],
     });
     await use(context);
     await context.close();
@@ -113,4 +135,33 @@ test('rejects addresses that are not websites', async ({ launcher }) => {
     await expect(launcher.locator('#status')).toHaveText('Please enter a valid address.');
     await expect(launcher.locator('#pins li')).toHaveCount(3);
   }
+});
+
+test.describe('auto-fill', () => {
+  const deliver = (launcher, prompt) => launcher.evaluate((p) =>
+    chrome.runtime.sendMessage({ type: 'deliver', prompt: p }), prompt);
+
+  test.beforeEach(async ({ launcher }) => {
+    await launcher.evaluate(() => chrome.storage.local.set({ aiProvider: 'https://chatgpt.com/' }));
+  });
+
+  test('fills the companion window, again and again, but no normal tab', async ({ launcher, context }) => {
+    const tab = await context.newPage();
+    await tab.goto('https://chatgpt.com/');
+
+    const [companion] = await Promise.all([context.waitForEvent('page'), deliver(launcher, 'first\n\nprompt')]);
+    await expect(companion.locator('textarea')).toHaveValue('first\n\nprompt');
+    await deliver(launcher, 'second');
+    await expect(companion.locator('textarea')).toHaveValue('second');
+
+    await tab.reload();
+    await tab.waitForTimeout(700);
+    await expect(tab.locator('textarea')).toHaveValue('');
+  });
+
+  test('shows the prompt for copying when there is no message box', async ({ launcher, context, ai }) => {
+    ai.body = '<h1>Please log in</h1>';
+    const [companion] = await Promise.all([context.waitForEvent('page'), deliver(launcher, 'hello')]);
+    await expect(companion.locator('#prompt-text')).toHaveValue('hello', { timeout: 14000 });
+  });
 });

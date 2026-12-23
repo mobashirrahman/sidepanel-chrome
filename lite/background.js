@@ -1,10 +1,8 @@
 // Safari runs this as a service worker, Firefox as an event page that already
 // loaded these files through the manifest.
 if (typeof importScripts === 'function') {
-  importScripts('workspaces.js', 'host.js', 'ai-prompt.js');
+  importScripts('workspaces.js', 'sites.js', 'host.js', 'ai-prompt.js');
 }
-
-const DEFAULT_AI = 'https://chatgpt.com/';
 
 chrome.runtime.onInstalled.addListener(() => {
   chrome.contextMenus.removeAll(() => {
@@ -26,8 +24,7 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
   (async () => {
     const mode = info.menuItemId === 'ask-selection' ? 'selection' : 'page';
     const prompt = await globalThis.SidekickPrompt.promptFromTab(tab.id, mode);
-    await chrome.storage.session.set({ aiHandoff: { prompt } });
-    await globalThis.SidekickHost.navigate(`launcher.html?view=prompt&t=${Date.now()}`, tab.windowId);
+    await globalThis.SidekickPrompt.deliver(prompt, tab.windowId);
   })().catch((error) => console.error(error));
 });
 
@@ -36,7 +33,7 @@ chrome.commands.onCommand.addListener((command, tab) => {
   globalThis.SidekickHost.reveal();
 
   (async () => {
-    const { aiProvider = DEFAULT_AI, pinnedSites = [] } =
+    const { aiProvider = globalThis.SidekickPrompt.DEFAULT_AI, pinnedSites = [] } =
       await chrome.storage.local.get(['aiProvider', 'pinnedSites']);
     let target = aiProvider;
     if (command !== 'go-home') {
@@ -48,4 +45,27 @@ chrome.commands.onCommand.addListener((command, tab) => {
     }
     await globalThis.SidekickHost.navigate(target, tab?.windowId);
   })().catch((error) => console.error(error));
+});
+
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (msg?.type === 'take-prompt') {
+    globalThis.SidekickPrompt.take(sender).then(sendResponse, () => sendResponse(null));
+    return true; // answered later
+  }
+  if (msg?.type === 'prompt-not-filled') {
+    globalThis.SidekickPrompt.showForCopying(msg.prompt, msg.windowId).catch((error) => console.error(error));
+    return;
+  }
+
+  // The rest is for our own pages, not for content scripts.
+  if (!(sender.url || '').startsWith(chrome.runtime.getURL(''))) return;
+  const reply = (work) => {
+    work.then(() => sendResponse({ ok: true }), (error) => {
+      console.error(error);
+      sendResponse({ ok: false });
+    });
+    return true;
+  };
+  if (msg?.type === 'navigate') return reply(globalThis.SidekickHost.navigate(msg.target, msg.windowId));
+  if (msg?.type === 'deliver') return reply(globalThis.SidekickPrompt.deliver(msg.prompt, msg.windowId));
 });

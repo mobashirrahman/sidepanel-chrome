@@ -725,7 +725,10 @@ document.addEventListener('DOMContentLoaded', () => {
       }
       await globalThis.SidekickFrameRules.refresh();
       // Always keep the AI frame warm with the new provider
-      if (currentAiProvider === newVal) aiFrame.src = newVal;
+      if (currentAiProvider === newVal) {
+        aiPageOrigin = null;
+        aiFrame.src = newVal;
+      }
     });
     updateHomeIcon(newVal);
     loadUrl(newVal);
@@ -1222,14 +1225,75 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   }
 
-  function consumeAiHandoff(handoff) {
-    if (!handoff || !handoff.prompt) return;
+  // Filling the prompt in: panel-fill.js runs inside the AI page and says when
+  // it is ready. The address it reported is the only one the prompt is posted
+  // to, so a frame that has moved elsewhere since cannot receive it.
+  const FILL_TIMEOUT_MS = 15000;
+  let aiPageOrigin = null;
+  const fillWaiters = new Map(); // id -> resolve
+  let onAiPageReady = null;
+
+  function isAiProviderOrigin(origin) {
+    const { registrableDomain } = globalThis.SidekickFrameRules;
+    const { protocol, hostname } = new URL(origin);
+    return protocol === 'https:'
+      && registrableDomain(hostname) === registrableDomain(new URL(currentAiProvider).hostname);
+  }
+
+  window.addEventListener('message', (event) => {
+    if (event.source !== aiFrame.contentWindow) return;
+    if (event.data?.type === 'sidekick-fill-ready') {
+      aiPageOrigin = isAiProviderOrigin(event.origin) ? event.origin : null;
+      if (aiPageOrigin) onAiPageReady?.();
+    } else if (event.data?.type === 'sidekick-fill-result') {
+      fillWaiters.get(event.data.id)?.(event.data.ok === true);
+    }
+  });
+
+  /** Resolves to whether the prompt ended up in the AI page's message box. */
+  function fillAiPrompt(prompt) {
+    const known = globalThis.SidekickSites.AI_PROVIDERS.some((p) => p.url === currentAiProvider);
+    if (!known) return Promise.resolve(false);
+    return new Promise((resolve) => {
+      const id = crypto.randomUUID();
+      const deadline = Date.now() + FILL_TIMEOUT_MS;
+      const finish = (ok) => {
+        clearTimeout(timer);
+        fillWaiters.delete(id);
+        onAiPageReady = null;
+        resolve(ok);
+      };
+      const timer = setTimeout(finish, FILL_TIMEOUT_MS, false);
+      fillWaiters.set(id, finish);
+      const post = () => aiFrame.contentWindow.postMessage({
+        type: 'sidekick-fill',
+        id,
+        prompt,
+        // Give up before we do, so a late fill cannot follow the fallback.
+        timeoutMs: Math.max(0, deadline - Date.now() - 1000),
+      }, aiPageOrigin);
+      onAiPageReady = post; // also covers a page that reloads itself meanwhile
+      if (aiPageOrigin) post();
+    });
+  }
+
+  let lastHandoffTs = 0;
+
+  async function consumeAiHandoff(handoff) {
+    // A handoff that opens the panel can arrive twice: read and as a change.
+    if (!handoff || !handoff.prompt || handoff.ts === lastHandoffTs) return;
+    lastHandoffTs = handoff.ts;
     chrome.storage.local.remove('aiHandoff');
     setActiveIcon(currentAiProvider);
     loadUrl(currentAiProvider);
-    copyText(handoff.prompt).then((copied) => showToast(copied
+    showToast('Adding your prompt to the AI chat…', FILL_TIMEOUT_MS);
+    if (await fillAiPrompt(handoff.prompt)) {
+      showToast('Prompt added. Check it, then press send.');
+      return;
+    }
+    showToast(await copyText(handoff.prompt)
       ? 'Prompt copied — paste it into the AI chat.'
-      : 'AI ready — copy failed, please copy manually.'));
+      : 'AI ready — copy failed, please copy manually.');
   }
 
   if (menuSummarize) {
@@ -1255,8 +1319,7 @@ document.addEventListener('DOMContentLoaded', () => {
             }
             consumeAiHandoff({
               prompt: `Summarize the key points from "${data.title || 'this page'}" (${data.url}):\n\n"""\n${data.text}\n"""`,
-              title: data.title,
-              url: data.url,
+              ts: Date.now(),
             });
           }
         );

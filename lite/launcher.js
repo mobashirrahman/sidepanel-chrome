@@ -1,4 +1,4 @@
-const { hasSidebar, HOME_PAGE, reveal, navigate } = globalThis.SidekickHost;
+const { hasSidebar, HOME_PAGE, reveal } = globalThis.SidekickHost;
 const { CURATED_SITES, AI_PROVIDERS } = globalThis.SidekickSites;
 const Workspaces = globalThis.SidekickWorkspaces;
 
@@ -6,7 +6,7 @@ const $ = (id) => document.getElementById(id);
 const view = new URLSearchParams(location.search).get('view');
 const isPopup = !view; // the toolbar popup; other views live in the sidebar or companion
 
-let aiProvider = 'https://chatgpt.com/';
+let aiProvider = globalThis.SidekickPrompt.DEFAULT_AI;
 let pinnedSites = [];
 let windowId;
 
@@ -24,12 +24,15 @@ function toUrl(text) {
   }
 }
 
+async function askBackground(msg) {
+  const reply = await chrome.runtime.sendMessage({ ...msg, windowId });
+  if (!reply?.ok) setStatus('That site could not be opened.');
+  else if (isPopup) window.close();
+}
+
 function open(target) {
   reveal(); // first: Firefox needs the click itself
-  navigate(target, windowId).then(
-    () => { if (isPopup) window.close(); },
-    (error) => { console.error(error); setStatus('That site could not be opened.'); },
-  );
+  askBackground({ type: 'navigate', target });
 }
 
 // ---------- Lists
@@ -210,8 +213,14 @@ $('pin-page').addEventListener('click', async () => {
   else setStatus('This page cannot be pinned.');
 });
 $('summarize-page').addEventListener('click', async () => {
+  reveal(); // during the click, before anything is awaited
   const tab = await activeTab();
-  showPrompt(tab ? await globalThis.SidekickPrompt.promptFromTab(tab.id, 'page') : null);
+  const prompt = tab ? await globalThis.SidekickPrompt.promptFromTab(tab.id, 'page') : null;
+  if (!prompt) {
+    showPrompt(null);
+    return;
+  }
+  await askBackground({ type: 'deliver', prompt });
 });
 $('open-home').addEventListener('click', () => open(HOME_PAGE));
 

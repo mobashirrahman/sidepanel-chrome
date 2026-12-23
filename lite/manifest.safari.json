@@ -11,6 +11,26 @@
     "default_popup": "launcher.html",
     "default_icon": { "16": "icon16.png", "48": "icon48.png" }
   },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://chatgpt.com/*",
+        "https://claude.ai/*",
+        "https://gemini.google.com/*",
+        "https://www.perplexity.ai/*",
+        "https://chat.deepseek.com/*",
+        "https://grok.com/*",
+        "https://chat.mistral.ai/*",
+        "https://www.meta.ai/*",
+        "https://huggingface.co/*",
+        "https://duck.ai/*",
+        "https://poe.com/*",
+        "https://chat.qwen.ai/*",
+        "https://copilot.microsoft.com/*"
+      ],
+      "js": ["fill.js", "auto-fill.js"]
+    }
+  ],
   "commands": {
     "next-pin": {
       "suggested_key": { "default": "Alt+Shift+Period" },

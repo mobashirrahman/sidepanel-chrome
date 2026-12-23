@@ -26,14 +26,17 @@ forbid, and Safari has no side panel for extensions.
 1. Open the developer dashboard with the account that owns the listing.
 2. Upload `ai-sidekick-chrome-<version>.zip`.
 3. Copy the texts and permission reasons from `STORE_LISTING.md`.
-4. Link a hosted copy of `PRIVACY_POLICY.md` and submit.
+4. In the privacy tab, declare "Website content" (see `STORE_LISTING.md`).
+5. Link a hosted copy of `PRIVACY_POLICY.md` and submit.
 
 ## Firefox Add-ons
 
 1. Sign in at addons.mozilla.org and choose Submit a New Add-on.
 2. Upload `ai-sidekick-firefox-<version>.zip`. No separate source upload is
    needed: nothing is minified or bundled.
-3. The add-on ID in `lite/manifest.firefox.json` is permanent after the first upload.
+3. The manifest declares the `websiteContent` data type, because a summary
+   passes page text to the chosen AI. Firefox shows this when installing.
+4. The add-on ID in `lite/manifest.firefox.json` is permanent after the first upload.
 
 ## Safari
 

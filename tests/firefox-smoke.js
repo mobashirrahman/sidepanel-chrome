@@ -11,7 +11,9 @@ const assert = require('assert');
 const { spawn } = require('child_process');
 const fs = require('fs');
 const http = require('http');
+const https = require('https');
 const path = require('path');
+const selfSigned = require('./self-signed');
 
 const PORT = 4466;
 const DIST = path.join(__dirname, '..', 'dist');
@@ -50,6 +52,22 @@ async function main() {
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${server.address().port}`;
 
+  // Stands in for https://chatgpt.com, which auto-fill knows. It reports what
+  // its message box holds.
+  const filled = [];
+  let loginWall = false;
+  const ai = https.createServer(selfSigned(), (req, res) => {
+    if (req.url.startsWith('/filled?')) filled.push(decodeURIComponent(req.url.slice(8)));
+    res.writeHead(200, { 'Content-Type': 'text/html' });
+    if (loginWall) {
+      res.end('<!doctype html><title>AI</title><h1>Please log in</h1>');
+      return;
+    }
+    res.end(`<!doctype html><title>AI</title><div id="box" contenteditable="true" style="min-height:40px"></div>
+      <script>box.addEventListener('input', () => setTimeout(() => fetch('/filled?' + encodeURIComponent(box.innerText))));</script>`);
+  });
+  await new Promise((r) => ai.listen(0, '127.0.0.1', r));
+
   const driver = spawn(GECKODRIVER, ['--port', String(PORT), '--allow-system-access'], { stdio: 'ignore' });
   let session = '';
   const call = async (method, route, body) => {
@@ -84,10 +102,15 @@ async function main() {
   try {
     await until('geckodriver to start', () => fetch(`http://127.0.0.1:${PORT}/status`).then((r) => r.ok, () => false));
     const { sessionId } = await call('POST', '/session', {
-      capabilities: { alwaysMatch: { 'moz:firefoxOptions': {
+      capabilities: { alwaysMatch: { acceptInsecureCerts: true, 'moz:firefoxOptions': {
         ...(process.env.FIREFOX_BIN ? { binary: process.env.FIREFOX_BIN } : {}),
         args: process.env.HEADED ? [] : ['-headless'],
-        prefs: { 'extensions.webextensions.uuids': JSON.stringify({ [ADDON_ID]: UUID }) },
+        prefs: {
+          'extensions.webextensions.uuids': JSON.stringify({ [ADDON_ID]: UUID }),
+          'network.proxy.type': 0,
+          'network.dns.localDomains': 'chatgpt.com',
+          'network.socket.forcePort': `443=${ai.address().port}`,
+        },
       } } },
     });
     session = `/session/${sessionId}`;
@@ -126,12 +149,31 @@ async function main() {
     await until('AI in the sidebar', async () => (await sidebar()).url === `${base}/ai`);
     tick('opens a custom home AI');
 
+    await run(`chrome.storage.local.set({ aiProvider: 'https://chatgpt.com/' })`);
+    const deliver = (prompt) => run(`chrome.windows.getCurrent().then((win) =>
+      chrome.runtime.sendMessage({ type: 'deliver', prompt: arguments[0], windowId: win.id }))`, prompt);
+    for (const prompt of ['First prompt\n\nwith "lines"', 'Second prompt']) {
+      await deliver(prompt);
+      const squash = (t) => t.replace(/\s+/g, '');
+      await until(`prompt in the sidebar: ${prompt}`, () => filled.some((t) => squash(t) === squash(prompt)));
+      assert.equal((await sidebar()).url, 'https://chatgpt.com/');
+    }
+    tick('fills prompts into the AI in the sidebar, twice in a row');
+
+    loginWall = true;
+    await deliver('Third prompt');
+    await sleep(8000); // auto-fill keeps looking for a message box this long
+    await until('prompt shown for copying', async () => (await sidebar()).url.includes('launcher.html?view=prompt'));
+    tick('shows the prompt for copying when it cannot be filled in');
+
     console.log('Firefox edition: all checks passed');
   } finally {
     if (session) await call('DELETE', '').catch(() => {});
     driver.kill();
     server.close();
     server.closeAllConnections();
+    ai.close();
+    ai.closeAllConnections();
   }
 }
 
