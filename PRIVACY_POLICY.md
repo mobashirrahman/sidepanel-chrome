@@ -33,6 +33,7 @@ AI Sidekick requires certain permissions to function correctly. The Firefox and 
 - **`favicon`**: Used to show site icons from the browser's own cache.
 - **`sidePanel`**: Required to display the extension interface in the Chrome side panel.
 - **`tabs`**: Used to identify the URL of your active tab when you click "Pin Current Active Tab". We do not track your browsing history.
+- **`webRequest`**: Used only to recognise the extension's own side panel, so that the framing changes below apply there and nowhere else. No requests are recorded, changed or shared.
 - **`<all_urls>`, `declarativeNetRequest`, and `declarativeNetRequestWithHostAccess`**: AI Sidekick allows you to pin and view *any* website of your choosing within the sidebar iframe. Many websites employ security headers (`X-Frame-Options` and `Content-Security-Policy`) that block them from being loaded inside an iframe. These permissions are strictly used to programmatically remove those framing restrictions for the specific sites you pin, enabling them to render correctly in the side panel. The change applies only inside AI Sidekick, never to your normal tabs.
 
 ## 4. Third-Party Links and Services

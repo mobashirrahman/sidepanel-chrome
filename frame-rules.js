@@ -7,10 +7,13 @@
  *
  * Matching on the pinned domains alone is not enough either: it would strip the
  * clickjacking protection of every pinned site for any page in any tab that
- * frames it. So these are session rules, which (unlike dynamic ones) can also
- * match on tabIds: -1 is the side panel, plus the tab of a panel opened as its
- * own window. Session rules are gone after a browser restart, and the panel
- * reinstalls them before it loads any frame.
+ * frames it. So every rule comes twice, once for each way to know our frames:
+ *  - by initiator: the panel itself pointed the frame at the site. This holds
+ *    in every browser, but not once a framed site navigates by itself.
+ *  - by tab: anything in the panel's tab. That is -1 for Chrome's side panel,
+ *    but other Chromium browsers may number theirs differently.
+ * Matching on tabs needs session rules. Those are gone after a browser restart,
+ * and the panel reinstalls them before it loads any frame.
  */
 
 const RULE_IDS = {
@@ -19,7 +22,10 @@ const RULE_IDS = {
   spoofInstagramAssets: 3,
 };
 
-const ALL_RULE_IDS = Object.values(RULE_IDS);
+/** Added to a rule's id for its by-initiator copy. */
+const BY_INITIATOR = 10;
+
+const ALL_RULE_IDS = Object.values(RULE_IDS).flatMap((id) => [id, id + BY_INITIATOR]);
 
 const ANDROID_UA =
   'Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/116.0.0.0 Mobile Safari/537.36 EdgA/116.0.0.0';
@@ -94,7 +100,7 @@ function hostnames(pinnedSites, extraUrls) {
   return [...hosts].sort();
 }
 
-function stripFramingHeadersRule(requestDomains, tabIds) {
+function stripFramingHeadersRule(requestDomains) {
   return {
     id: RULE_IDS.stripFramingHeaders,
     priority: 1,
@@ -104,13 +110,12 @@ function stripFramingHeadersRule(requestDomains, tabIds) {
     },
     condition: {
       requestDomains,
-      tabIds,
       resourceTypes: ['sub_frame'],
     },
   };
 }
 
-function spoofMobileUserAgentRule(requestDomains, tabIds, desktopHosts) {
+function spoofMobileUserAgentRule(requestDomains, desktopHosts) {
   return {
     id: RULE_IDS.spoofMobileUserAgent,
     priority: 2,
@@ -134,7 +139,6 @@ function spoofMobileUserAgentRule(requestDomains, tabIds, desktopHosts) {
       // "Show desktop view": leaving these out sends the browser's own user
       // agent and client hints, which always agree with each other.
       ...(desktopHosts.length ? { excludedRequestDomains: desktopHosts } : {}),
-      tabIds,
       resourceTypes: ['sub_frame'],
     },
   };
@@ -145,7 +149,7 @@ function spoofMobileUserAgentRule(requestDomains, tabIds, desktopHosts) {
  * itself. main_frame is deliberately excluded: previously this rule rewrote the
  * User-Agent of Instagram opened in a real tab, which is not what anyone wants.
  */
-function spoofInstagramAssetsRule(requestDomains, tabIds, desktopHosts) {
+function spoofInstagramAssetsRule(requestDomains, desktopHosts) {
   const domains = requestDomains.filter(
     (d) => d === 'instagram.com' || d.endsWith('.instagram.com')
   );
@@ -166,7 +170,6 @@ function spoofInstagramAssetsRule(requestDomains, tabIds, desktopHosts) {
     condition: {
       requestDomains: domains,
       ...(desktopHosts.length ? { excludedRequestDomains: desktopHosts } : {}),
-      tabIds,
       resourceTypes: ['sub_frame', 'xmlhttprequest', 'script', 'stylesheet', 'image', 'media', 'font', 'other'],
     },
   };
@@ -175,10 +178,39 @@ function spoofInstagramAssetsRule(requestDomains, tabIds, desktopHosts) {
 /** Tabs showing the panel as a page of its own (window mode, or the tests). */
 async function panelTabIds() {
   const contexts = await chrome.runtime.getContexts({ contextTypes: ['TAB'] });
-  const panelUrl = chrome.runtime.getURL('sidepanel.html');
   return contexts
-    .filter((c) => c.tabId >= 0 && (c.documentUrl || '').startsWith(panelUrl))
+    .filter((c) => c.tabId >= 0 && isPanelUrl(c.documentUrl))
     .map((c) => c.tabId);
+}
+
+const isPanelUrl = (url) => (url || '').startsWith(chrome.runtime.getURL('sidepanel.html'));
+
+const SEEN_KEY = 'seenPanelTabIds';
+
+/** Tab ids that this browser was seen to use for the panel's own frames. */
+async function seenPanelTabIds() {
+  const { [SEEN_KEY]: seen = [] } = await chrome.storage.session.get(SEEN_KEY);
+  const usable = await Promise.all(seen.map((id) => chrome.tabs.get(id).then(
+    // A real tab counts only while it shows the panel. The browser may number
+    // its side panel after the page next to it, which must keep its protection.
+    (tab) => isPanelUrl(tab.url),
+    () => true, // not a tab at all, so it is the side panel
+  )));
+  return seen.filter((_, i) => usable[i]);
+}
+
+/** Notes the tab id of the panel's frames when it is not the usual -1. */
+function watchPanelTabId() {
+  const checked = new Set([-1]);
+  chrome.webRequest.onBeforeRequest.addListener(({ tabId, initiator }) => {
+    if (initiator !== location.origin || checked.has(tabId)) return;
+    checked.add(tabId);
+    pending = pending.then(async () => {
+      const { [SEEN_KEY]: seen = [] } = await chrome.storage.session.get(SEEN_KEY);
+      if (!seen.includes(tabId)) await chrome.storage.session.set({ [SEEN_KEY]: [...seen, tabId] });
+    }).catch((error) => console.error(error));
+    refresh();
+  }, { urls: ['<all_urls>'], types: ['sub_frame'] });
 }
 
 async function writeRules(sources) {
@@ -193,16 +225,23 @@ async function writeRules(sources) {
   const mobileDomains = requestDomains.filter((d) => !isDesktopUaHost(d));
 
   try {
-    const tabIds = [-1, ...await panelTabIds()];
+    const tabIds = [...new Set([-1, ...await panelTabIds(), ...await seenPanelTabIds()])];
+    const rules = requestDomains.length
+      ? [
+          stripFramingHeadersRule(requestDomains),
+          mobileDomains.length ? spoofMobileUserAgentRule(mobileDomains, desktopHosts) : null,
+          spoofInstagramAssetsRule(requestDomains, desktopHosts),
+        ].filter(Boolean)
+      : [];
+    const only = (rule, idOffset, condition) => ({
+      ...rule, id: rule.id + idOffset, condition: { ...rule.condition, ...condition },
+    });
     await chrome.declarativeNetRequest.updateSessionRules({
       removeRuleIds: ALL_RULE_IDS,
-      addRules: requestDomains.length
-        ? [
-            stripFramingHeadersRule(requestDomains, tabIds),
-            mobileDomains.length ? spoofMobileUserAgentRule(mobileDomains, tabIds, desktopHosts) : null,
-            spoofInstagramAssetsRule(requestDomains, tabIds, desktopHosts),
-          ].filter(Boolean)
-        : [],
+      addRules: rules.flatMap((rule) => [
+        only(rule, 0, { tabIds }),
+        only(rule, BY_INITIATOR, { initiatorDomains: [chrome.runtime.id] }),
+      ]),
     });
   } catch (error) {
     console.error('Error syncing framing rules:', error);
@@ -266,6 +305,7 @@ async function removeLegacyRules() {
  */
 function install(fallbacks) {
   ruleFallbacks = fallbacks || {};
+  watchPanelTabId();
   chrome.storage.onChanged.addListener((changes, namespace) => {
     if (namespace === 'local' && RULE_KEYS.some((k) => changes[k])) refresh();
   });

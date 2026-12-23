@@ -1,6 +1,6 @@
 {
   "name": "AI Sidekick",
-  "version": "1.5.1",
+  "version": "1.5.2",
   "description": "Your AI chat companion and multitasking sidebar.",
   "manifest_version": 3,
   "minimum_chrome_version": "116",
@@ -19,7 +19,8 @@
     "tabs",
     "scripting",
     "activeTab",
-    "clipboardWrite"
+    "clipboardWrite",
+    "webRequest"
   ],
   "host_permissions": [
     "<all_urls>"
