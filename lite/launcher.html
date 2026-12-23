@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AI Sidekick</title>
+  <link rel="stylesheet" href="sidepanel.css">
+  <link rel="stylesheet" href="launcher.css">
+</head>
+<body>
+  <main>
+    <section id="prompt-card" class="card" hidden>
+      <h2 id="prompt-title">Your prompt is ready</h2>
+      <textarea id="prompt-text" rows="8" aria-label="Prompt"></textarea>
+      <button id="prompt-send" class="primary-btn">Copy and open AI</button>
+    </section>
+
+    <section class="card">
+      <button id="open-ai" class="primary-btn"></button>
+      <label class="row">Home AI <select id="ai-provider" class="dropdown"></select></label>
+      <input id="custom-ai" class="text-input" placeholder="https://..." aria-label="Custom AI address" hidden>
+    </section>
+
+    <section id="page-actions" class="row" hidden>
+      <button id="pin-page" class="secondary-btn">Pin this page</button>
+      <button id="summarize-page" class="secondary-btn">Summarize it</button>
+    </section>
+
+    <section>
+      <div class="row">
+        <h2>Pinned</h2>
+        <select id="workspace" class="dropdown" aria-label="Workspace"></select>
+        <button id="workspace-delete" class="secondary-btn" title="Delete this workspace">Delete</button>
+      </div>
+      <ul id="pins"></ul>
+      <p id="no-pins" class="subtext" hidden>Nothing pinned here yet.</p>
+      <form id="add-form" class="row">
+        <input id="add-url" class="text-input" placeholder="example.com" aria-label="Site to pin">
+        <button class="secondary-btn">Pin</button>
+      </form>
+    </section>
+
+    <details id="prompts-section">
+      <summary>Prompts</summary>
+      <div id="prompts"></div>
+    </details>
+
+    <details>
+      <summary>Suggestions</summary>
+      <ul id="suggestions"></ul>
+    </details>
+
+    <details>
+      <summary>New workspace</summary>
+      <form id="workspace-form" class="row">
+        <input id="workspace-name" class="text-input" placeholder="Name" aria-label="Workspace name">
+        <button class="secondary-btn">Create</button>
+      </form>
+    </details>
+
+    <p id="status" class="subtext" role="status"></p>
+    <button id="open-home" class="secondary-btn" hidden>Show this list in the sidebar</button>
+  </main>
+
+  <script src="workspaces.js"></script>
+  <script src="sites.js"></script>
+  <script src="prompts.js"></script>
+  <script src="prompt-list.js"></script>
+  <script src="host.js"></script>
+  <script src="ai-prompt.js"></script>
+  <script type="module" src="launcher.js"></script>
+</body>
+</html>

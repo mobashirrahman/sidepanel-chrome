@@ -1,8 +1,9 @@
 {
   "name": "AI Sidekick",
-  "version": "1.2.0",
+  "version": "1.5.3",
   "description": "Your AI chat companion and multitasking sidebar.",
   "manifest_version": 3,
+  "minimum_chrome_version": "116",
   "icons": {
     "16": "icon16.png",
     "48": "icon48.png",
@@ -17,7 +18,9 @@
     "contextMenus",
     "tabs",
     "scripting",
-    "activeTab"
+    "activeTab",
+    "clipboardWrite",
+    "webRequest"
   ],
   "host_permissions": [
     "<all_urls>"
@@ -25,6 +28,27 @@
   "background": {
     "service_worker": "background.js"
   },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://chatgpt.com/*",
+        "https://claude.ai/*",
+        "https://gemini.google.com/*",
+        "https://www.perplexity.ai/*",
+        "https://chat.deepseek.com/*",
+        "https://grok.com/*",
+        "https://chat.mistral.ai/*",
+        "https://www.meta.ai/*",
+        "https://huggingface.co/*",
+        "https://duck.ai/*",
+        "https://poe.com/*",
+        "https://chat.qwen.ai/*",
+        "https://copilot.microsoft.com/*"
+      ],
+      "js": ["fill.js", "panel-fill.js"],
+      "all_frames": true
+    }
+  ],
   "side_panel": {
     "default_path": "sidepanel.html"
   },

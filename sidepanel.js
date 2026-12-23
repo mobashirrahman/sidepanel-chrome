@@ -18,7 +18,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const aiProviderSelect = document.getElementById('ai-provider');
   const customAiUrlInput = document.getElementById('custom-ai-url');
   const searchProviderSelect = document.getElementById('search-provider');
-  const appearanceRadios = document.getElementsByName('appearanceMode');
+  const displayModeRadios = document.getElementsByName('displayMode');
 
   // Welcome / Search Modals
   const welcomeModal = document.getElementById('welcome-modal');
@@ -54,8 +54,6 @@ document.addEventListener('DOMContentLoaded', () => {
   const menuSummarize = document.getElementById('menu-summarize');
   const menuDesktopBtn = document.getElementById('menu-desktop');
   const desktopToggle = document.getElementById('desktop-toggle');
-  const menuTouchBtn = document.getElementById('menu-touch');
-  const touchToggle = document.getElementById('touch-toggle');
   const barMinimize = document.getElementById('bar-minimize');
   const barClose = document.getElementById('bar-close');
 
@@ -81,7 +79,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Scope the framing-header rules to the frames this panel creates.
   // Fallbacks cover first run, before the welcome flow stores anything.
-  globalThis.SidekickFrameRules?.install({
+  const frameRulesReady = globalThis.SidekickFrameRules.install({
     aiProvider: currentAiProvider,
     defaultSearchEngine,
   });
@@ -90,7 +88,7 @@ document.addEventListener('DOMContentLoaded', () => {
   // before the first rail render below.
   globalThis.SidekickWorkspaces?.ensureState(() => {});
   
-  chrome.storage.local.get(['aiProvider', 'aiProviderHasBeenSet', 'defaultSearchEngine', 'appearanceMode', 'desktopSites', 'hiddenDefaultApps'], (result) => {
+  chrome.storage.local.get(['aiProvider', 'aiProviderHasBeenSet', 'defaultSearchEngine', 'displayMode', 'desktopSites', 'hiddenDefaultApps'], (result) => {
     if (chrome.runtime.lastError) {
       console.error('Error loading settings:', chrome.runtime.lastError);
       return;
@@ -115,17 +113,17 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     if (result.defaultSearchEngine) {
-      defaultSearchEngine = result.defaultSearchEngine;
+      // Settings used to store ".../search?q=" while the first-use dialog stored
+      // the home page, so the two never recognised each other's value.
+      defaultSearchEngine = new URL('/', result.defaultSearchEngine).toString();
       searchProviderSelect.value = defaultSearchEngine;
       // Update search icon URL
       const searchIcon = document.getElementById('search-icon');
       if (searchIcon) searchIcon.dataset.url = defaultSearchEngine;
     }
     
-    if (result.appearanceMode) {
-      for (const radio of appearanceRadios) {
-        if (radio.value === result.appearanceMode) radio.checked = true;
-      }
+    for (const radio of displayModeRadios) {
+      radio.checked = radio.value === (result.displayMode || 'panel');
     }
 
     if (result.desktopSites) {
@@ -145,8 +143,8 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     updateHomeIcon(currentAiProvider);
-    // Pre-load the AI iframe immediately so it's ready before user clicks
-    aiFrame.src = currentAiProvider;
+    // Pre-load the AI iframe so it's ready before the user clicks
+    frameRulesReady.then(() => { aiFrame.src = currentAiProvider; });
     currentViewUrl = currentAiProvider;
     // Show AI frame by default
     aiFrame.style.zIndex = '2';
@@ -261,42 +259,6 @@ document.addEventListener('DOMContentLoaded', () => {
     iframeCache.forEach(frame => { frame.style.zIndex = '1'; });
   }
 
-  // Instagram's client app fails its initial route resolution inside cross-site
-  // embeds and parks on its error route, but a subsequent same-document
-  // navigation re-invokes the client router, which then resolves home
-  // correctly. Verified end to end: hard load lands on "Page not found", then
-  // a fragment step (no document reload) fetches PolarisHomeRoot and renders
-  // home; pinning the fragment directly does not work, it must arrive second.
-  const IG_NUDGE_DELAY_MS = 4000;
-  const IG_NUDGE_FRAGMENT = '#sidekick-home';
-
-  function isInstagramUrl(url) {
-    try {
-      const host = new URL(url).hostname;
-      return host === 'instagram.com' || host.endsWith('.instagram.com');
-    } catch {
-      return false;
-    }
-  }
-
-  // Exposed for tests; the hostname check must not match lookalikes.
-  window.SidekickInstagramNudge = { isInstagramUrl };
-
-  function scheduleInstagramNudge(frame) {
-    frame.addEventListener('load', () => {
-      setTimeout(() => {
-        try {
-          // Same-document navigation only: no document reload, so this can
-          // only wake the client router, never restart the boot that failed.
-          // Bail if anything already moved the frame along.
-          const current = new URL(frame.src);
-          if (current.hash) return;
-          frame.src = current.toString() + IG_NUDGE_FRAGMENT;
-        } catch {}
-      }, IG_NUDGE_DELAY_MS);
-    }, { once: true });
-  }
-
   function loadUrl(url) {
     currentViewUrl = url;
     // If loading the AI provider, just bring the ai-frame to front (no reload)
@@ -315,10 +277,6 @@ document.addEventListener('DOMContentLoaded', () => {
     if (isNew) {
       loading.classList.remove('hidden');
       frame.src = url;
-      // Fresh Instagram frames need the post-boot nudge (see above). Cached
-      // frames are deliberately left alone: the user may have navigated in-app
-      // and must not be yanked back home.
-      if (isInstagramUrl(url)) scheduleInstagramNudge(frame);
     }
     frame.style.zIndex = '2';
   }
@@ -721,16 +679,19 @@ document.addEventListener('DOMContentLoaded', () => {
 
   function handleAiProviderChange(newVal) {
     currentAiProvider = newVal;
-    chrome.storage.local.set({ aiProvider: newVal, aiProviderHasBeenSet: true }, () => {
+    chrome.storage.local.set({ aiProvider: newVal, aiProviderHasBeenSet: true }, async () => {
       if (chrome.runtime.lastError) {
         console.error('Error saving AI provider:', chrome.runtime.lastError);
       }
+      await globalThis.SidekickFrameRules.refresh();
+      // Always keep the AI frame warm with the new provider
+      if (currentAiProvider === newVal) {
+        aiPageOrigin = null;
+        aiFrame.src = newVal;
+      }
     });
     updateHomeIcon(newVal);
-    // Always keep the AI frame warm with the new provider
-    aiFrame.src = newVal;
-    aiFrame.style.zIndex = '2';
-    iframe.style.zIndex = '1';
+    loadUrl(newVal);
     setActiveIcon(newVal);
   }
 
@@ -763,11 +724,11 @@ document.addEventListener('DOMContentLoaded', () => {
     if (searchIcon) searchIcon.dataset.url = defaultSearchEngine;
   });
 
-  for (const radio of appearanceRadios) {
+  for (const radio of displayModeRadios) {
     radio.addEventListener('change', (e) => {
-      chrome.storage.local.set({ appearanceMode: e.target.value }, () => {
+      chrome.storage.local.set({ displayMode: e.target.value }, () => {
         if (chrome.runtime.lastError) {
-          console.error('Error saving appearance mode:', chrome.runtime.lastError);
+          console.error('Error saving display mode:', chrome.runtime.lastError);
         }
       });
     });
@@ -864,15 +825,18 @@ document.addEventListener('DOMContentLoaded', () => {
 
   searchSaveBtn.addEventListener('click', () => {
     defaultSearchEngine = welcomeSearchProvider.value;
-    chrome.storage.local.set({ defaultSearchEngine });
+    searchProviderSelect.value = defaultSearchEngine;
+    const saved = chrome.storage.local.set({ defaultSearchEngine });
     const searchIcon = document.getElementById('search-icon');
     if (searchIcon) searchIcon.dataset.url = defaultSearchEngine;
     
     searchModal.classList.add('hidden');
     
     // Auto load it
-    setActiveIcon(defaultSearchEngine);
-    loadUrl(defaultSearchEngine);
+    saved.then(() => globalThis.SidekickFrameRules.refresh()).then(() => {
+      setActiveIcon(defaultSearchEngine);
+      loadUrl(defaultSearchEngine);
+    });
   });
 
   // Add/Remove Pin Logic
@@ -941,54 +905,15 @@ document.addEventListener('DOMContentLoaded', () => {
     if (e.key === 'Enter' && pinUrlInput.value.trim()) addPin(pinUrlInput.value);
   });
   addCurrentTabBtn.addEventListener('click', () => {
-    chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-      if (tabs[0]) {
-        addPin(tabs[0].url, tabs[0].title);
-      }
+    activeTab().then((tab) => {
+      if (tab) addPin(tab.url, tab.title);
     });
   });
 
   // ============================================================
   // Pin Picker - Curated Sites Data & Logic
   // ============================================================
-  const CURATED_SITES = [
-    // Quick Access (also appears in discover)
-    { name: 'ChatGPT',         url: 'https://chatgpt.com/',              cat: 'ai',          desc: 'Leading AI chat assistant',           quickAccess: true },
-    { name: 'Google',          url: 'https://www.google.com/',           cat: 'tools',       desc: 'Search the web',                       quickAccess: true },
-    { name: 'Facebook',        url: 'https://www.facebook.com/',         cat: 'social',      desc: 'Connect with friends and family',       quickAccess: true },
-    { name: 'DeepL',           url: 'https://www.deepl.com/',            cat: 'tools',       desc: 'Accurate AI-powered translations',      quickAccess: true },
-    // Discover list
-    { name: 'Claude',          url: 'https://claude.ai/',                cat: 'ai',          desc: 'AI assistant by Anthropic' },
-    { name: 'Gemini',          url: 'https://gemini.google.com/',        cat: 'ai',          desc: 'AI assistant by Google' },
-    { name: 'Perplexity',      url: 'https://www.perplexity.ai/',        cat: 'ai',          desc: 'AI-powered search engine' },
-    { name: 'DeepSeek',        url: 'https://chat.deepseek.com/',        cat: 'ai',          desc: 'Open-source AI assistant' },
-    { name: 'Grok',            url: 'https://grok.com/',                 cat: 'ai',          desc: 'AI assistant by xAI' },
-    { name: 'Mistral',         url: 'https://chat.mistral.ai/',          cat: 'ai',          desc: 'Mistral AI chat assistant' },
-    { name: 'Meta AI',         url: 'https://www.meta.ai/',              cat: 'ai',          desc: 'Meta AI assistant' },
-    { name: 'HuggingChat',     url: 'https://huggingface.co/chat/',      cat: 'ai',          desc: 'Open-source AI chat' },
-    { name: 'Duck.ai',         url: 'https://duck.ai/',                  cat: 'ai',          desc: 'Private AI chat by DuckDuckGo' },
-    { name: 'Poe',             url: 'https://poe.com/',                  cat: 'ai',          desc: 'Multi-model AI chat' },
-    { name: 'Qwen',            url: 'https://chat.qwen.ai/',           cat: 'ai',          desc: 'Qwen AI chat assistant' },
-    { name: 'Instagram',       url: 'https://www.instagram.com/',        cat: 'social',      desc: 'Connect with friends, share moments' },
-    { name: 'Twitter / X',     url: 'https://x.com/',                    cat: 'social',      desc: 'Join the conversation' },
-    { name: 'LinkedIn',        url: 'https://www.linkedin.com/',         cat: 'social',      desc: 'Professional networking' },
-    { name: 'Discord',         url: 'https://discord.com/app',           cat: 'social',      desc: 'Chat with your communities' },
-    { name: 'YouTube',         url: 'https://www.youtube.com/',          cat: 'video',       desc: 'Watch videos and live streams' },
-    { name: 'Netflix',         url: 'https://www.netflix.com/',          cat: 'video',       desc: 'Watch movies and TV shows' },
-    { name: 'Twitch',          url: 'https://www.twitch.tv/',            cat: 'video',       desc: 'Watch live game streams' },
-    { name: 'Spotify',         url: 'https://open.spotify.com/',         cat: 'music',       desc: 'Stream music and podcasts' },
-    { name: 'SoundCloud',      url: 'https://soundcloud.com/',           cat: 'music',       desc: 'Discover and share music' },
-    { name: 'Amazon',          url: 'https://www.amazon.com/',           cat: 'shopping',    desc: 'Shop millions of products' },
-    { name: 'Hacker News',     url: 'https://news.ycombinator.com/',     cat: 'news',        desc: 'Tech news and discussion' },
-    { name: 'BBC News',        url: 'https://www.bbc.com/news',          cat: 'news',        desc: 'World news coverage' },
-    { name: 'Notion',          url: 'https://www.notion.com/',           cat: 'productivity',desc: 'All-in-one workspace' },
-    { name: 'GitHub',          url: 'https://github.com/',               cat: 'productivity',desc: 'Build and ship software' },
-    { name: 'Trello',          url: 'https://trello.com/',               cat: 'productivity',desc: 'Visual project management' },
-    { name: 'Figma',           url: 'https://www.figma.com/',            cat: 'productivity',desc: 'Collaborative design tool' },
-    { name: 'Google Maps',     url: 'https://maps.google.com/',          cat: 'tools',       desc: 'Navigate and explore the world' },
-    { name: 'Stack Overflow',  url: 'https://stackoverflow.com/',        cat: 'tools',       desc: 'Q&A for developers' },
-    { name: 'Yahoo Mail',      url: 'https://mail.yahoo.com/',           cat: 'productivity',desc: 'Check your Yahoo email' },
-  ];
+  const { CURATED_SITES } = globalThis.SidekickSites;
 
   let currentPinPickerCat = 'all';
 
@@ -1234,54 +1159,139 @@ document.addEventListener('DOMContentLoaded', () => {
     toastTimer = setTimeout(() => toast.classList.add('hidden'), ms);
   }
 
-  // Self-contained for chrome.scripting: no closures or outside references.
-  function extractPageText() {
-    const bodyText = (document.body && document.body.innerText) || '';
-    return { text: bodyText.slice(0, 6000), title: document.title, url: location.href };
+  // The async clipboard API needs focus, which stays on the web page when the
+  // prompt comes from its context menu. execCommand does not (clipboardWrite).
+  async function copyText(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      const area = document.createElement('textarea');
+      area.value = text;
+      area.style.cssText = 'position:fixed;opacity:0;';
+      document.body.appendChild(area);
+      area.select();
+      const copied = document.execCommand('copy');
+      area.remove();
+      return copied;
+    }
   }
 
-  function consumeAiHandoff(handoff) {
-    if (!handoff || !handoff.prompt) return;
-    chrome.storage.local.remove('aiHandoff');
-    setActiveIcon(currentAiProvider);
-    loadUrl(currentAiProvider);
-    navigator.clipboard.writeText(handoff.prompt).then(
-      () => showToast('Prompt copied — paste it into the AI chat.'),
-      () => showToast('AI ready — copy failed, please copy manually.')
-    );
+  // Filling the prompt in: panel-fill.js runs inside the AI page and says when
+  // it is ready. The address it reported is the only one the prompt is posted
+  // to, so a frame that has moved elsewhere since cannot receive it.
+  const FILL_TIMEOUT_MS = 15000;
+  let aiPageOrigin = null;
+  const fillWaiters = new Map(); // id -> resolve
+  let onAiPageReady = null;
+
+  function isAiProviderOrigin(origin) {
+    const { registrableDomain } = globalThis.SidekickFrameRules;
+    const { protocol, hostname } = new URL(origin);
+    return protocol === 'https:'
+      && registrableDomain(hostname) === registrableDomain(new URL(currentAiProvider).hostname);
   }
 
-  if (menuSummarize) {
-    menuSummarize.addEventListener('click', () => {
-      barMenu.classList.add('hidden');
-      chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-        const tab = tabs && tabs[0];
-        if (!tab || !/^https?:\/\//.test(tab.url || '')) {
-          showToast('Open a web page first, then summarize.');
-          return;
-        }
-        chrome.scripting.executeScript(
-          { target: { tabId: tab.id }, func: extractPageText },
-          (results) => {
-            if (chrome.runtime.lastError || !results || !results[0] || !results[0].result) {
-              showToast('Could not read this page.');
-              return;
-            }
-            const data = results[0].result;
-            if (!data.text) {
-              showToast('Nothing readable on this page.');
-              return;
-            }
-            consumeAiHandoff({
-              prompt: `Summarize the key points from "${data.title || 'this page'}" (${data.url}):\n\n"""\n${data.text}\n"""`,
-              title: data.title,
-              url: data.url,
-            });
-          }
-        );
-      });
+  window.addEventListener('message', (event) => {
+    if (event.source !== aiFrame.contentWindow) return;
+    if (event.data?.type === 'sidekick-fill-ready') {
+      aiPageOrigin = isAiProviderOrigin(event.origin) ? event.origin : null;
+      if (aiPageOrigin) onAiPageReady?.();
+    } else if (event.data?.type === 'sidekick-fill-result') {
+      fillWaiters.get(event.data.id)?.(event.data.ok === true);
+    }
+  });
+
+  /** Resolves to whether the prompt ended up in the AI page's message box. */
+  function fillAiPrompt(prompt) {
+    const known = globalThis.SidekickSites.AI_PROVIDERS.some((p) => p.url === currentAiProvider);
+    if (!known) return Promise.resolve(false);
+    return new Promise((resolve) => {
+      const id = crypto.randomUUID();
+      const deadline = Date.now() + FILL_TIMEOUT_MS;
+      const finish = (ok) => {
+        clearTimeout(timer);
+        fillWaiters.delete(id);
+        onAiPageReady = null;
+        resolve(ok);
+      };
+      const timer = setTimeout(finish, FILL_TIMEOUT_MS, false);
+      fillWaiters.set(id, finish);
+      const post = () => aiFrame.contentWindow.postMessage({
+        type: 'sidekick-fill',
+        id,
+        prompt,
+        // Give up before we do, so a late fill cannot follow the fallback.
+        timeoutMs: Math.max(0, deadline - Date.now() - 1000),
+      }, aiPageOrigin);
+      onAiPageReady = post; // also covers a page that reloads itself meanwhile
+      if (aiPageOrigin) post();
     });
   }
+
+  let lastHandoffTs = 0;
+  const HANDOFF_LIFETIME_MS = 2 * 60 * 1000;
+
+  async function consumeAiHandoff(handoff) {
+    // A handoff that opens the panel can arrive twice: read and as a change.
+    if (!handoff || handoff.ts === lastHandoffTs) return;
+    // Left behind by a panel that never opened: do not surprise anyone with it.
+    if (Date.now() - handoff.ts > HANDOFF_LIFETIME_MS) {
+      chrome.storage.local.remove('aiHandoff');
+      return;
+    }
+    // Several windows can each have a side panel open: only the one next to
+    // the page takes it.
+    const win = await chrome.windows.getCurrent();
+    if (handoff.windowId !== undefined && win.type === 'normal' && win.id !== handoff.windowId) return;
+    if (handoff.ts === lastHandoffTs) return;
+    lastHandoffTs = handoff.ts;
+    chrome.storage.local.remove('aiHandoff');
+    if (!handoff.prompt) {
+      showToast('There is no text to read here.');
+      return;
+    }
+    setActiveIcon(currentAiProvider);
+    loadUrl(currentAiProvider);
+    showToast('Adding your prompt to the AI chat…', FILL_TIMEOUT_MS);
+    if (await fillAiPrompt(handoff.prompt)) {
+      showToast('Prompt added. Check it, then press send.');
+      return;
+    }
+    showToast(await copyText(handoff.prompt)
+      ? 'Prompt copied — paste it into the AI chat.'
+      : 'AI ready — copy failed, please copy manually.');
+  }
+
+  /** The page the user is looking at, also when the panel is its own window. */
+  async function activeTab() {
+    const win = await chrome.windows.getLastFocused({ populate: true, windowTypes: ['normal'] });
+    return win.tabs?.find((t) => t.active);
+  }
+
+  async function runOnActiveTab(template, options) {
+    const tab = await activeTab().catch(() => null);
+    if (!tab || !/^https?:\/\//.test(tab.url || '')) {
+      showToast('Open a web page first.');
+      return;
+    }
+    consumeAiHandoff({ prompt: await globalThis.SidekickPrompts.forTab(tab.id, template, options), ts: Date.now() });
+  }
+
+  menuSummarize.addEventListener('click', () => {
+    barMenu.classList.add('hidden');
+    runOnActiveTab(globalThis.SidekickPrompts.SUMMARIZE, { wholePage: true });
+  });
+
+  // Prompt library
+  const promptsModal = document.getElementById('prompts-modal');
+  const closePrompts = () => promptsModal.classList.add('hidden');
+  document.getElementById('prompts-btn').addEventListener('click', () => promptsModal.classList.remove('hidden'));
+  document.getElementById('close-prompts').addEventListener('click', closePrompts);
+  globalThis.SidekickPromptList.mount(document.getElementById('prompts-body'), (prompt) => {
+    closePrompts();
+    runOnActiveTab(prompt.text);
+  });
 
   barMinimize.addEventListener('click', () => {
     loadUrl(currentAiProvider);
@@ -1292,47 +1302,8 @@ document.addEventListener('DOMContentLoaded', () => {
     window.close();
   });
 
-  // Dynamic DNR rules for Desktop View Mode
-  function updateDesktopModeRulsets(hostname, enable) {
-    chrome.declarativeNetRequest.getDynamicRules((rules) => {
-      // Find existing rule ID for this hostname if it exists
-      const existingRule = rules.find(r => r.condition.urlFilter === `||${hostname}`);
-      
-      if (enable) {
-        if (!existingRule) {
-          // Keep dynamic IDs incremental based on timestamp to avoid collisions
-          const ruleId = Date.now() % 100000 + 10; 
-          chrome.declarativeNetRequest.updateDynamicRules({
-            addRules: [{
-              id: ruleId,
-              priority: 3,
-              action: {
-                type: "modifyHeaders",
-                requestHeaders: [
-                  {
-                    header: "User-Agent",
-                    operation: "set",
-                    value: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36 Edg/124.0.0.0"
-                  }
-                ]
-              },
-              condition: {
-                urlFilter: `||${hostname}`,
-                resourceTypes: ["sub_frame"]
-              }
-            }]
-          });
-        }
-      } else {
-        if (existingRule) {
-          chrome.declarativeNetRequest.updateDynamicRules({
-            removeRuleIds: [existingRule.id]
-          });
-        }
-      }
-    });
-  }
-
+  // The frame rules leave out hosts listed in desktopSites, so the site gets
+  // the browser's own user agent instead of the mobile one.
   menuDesktopBtn.addEventListener('click', () => {
     desktopToggle.checked = !desktopToggle.checked;
     try {
@@ -1343,12 +1314,12 @@ document.addEventListener('DOMContentLoaded', () => {
         desktopSites = desktopSites.filter(h => h !== hostname);
       }
       
-      chrome.storage.local.set({ desktopSites }, () => {
+      chrome.storage.local.set({ desktopSites }, async () => {
         if (chrome.runtime.lastError) {
           console.error('Error saving desktop sites:', chrome.runtime.lastError);
           return;
         }
-        updateDesktopModeRulsets(hostname, desktopToggle.checked);
+        await globalThis.SidekickFrameRules.refresh();
         // Force reload from cache
         const cached = iframeCache.get(currentViewUrl);
         if (cached) { cached.remove(); iframeCache.delete(currentViewUrl); }
@@ -1356,12 +1327,6 @@ document.addEventListener('DOMContentLoaded', () => {
         barMenu.classList.add('hidden');
       });
     } catch {}
-  });
-
-  menuTouchBtn.addEventListener('click', () => {
-    touchToggle.checked = !touchToggle.checked;
-    // Just a placeholder since natively tearing down touch event listeners across an iframe is constrained.
-    setTimeout(() => { barMenu.classList.add('hidden'); }, 300);
   });
 
   // Badge API
