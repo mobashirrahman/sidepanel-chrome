@@ -1,4 +1,4 @@
-importScripts('workspaces.js', 'frame-rules.js', 'prompts.js');
+importScripts('workspaces.js', 'psl.js', 'frame-rules.js', 'prompts.js');
 
 const PANEL_WINDOW_SIZE = { width: 440, height: 860 };
 

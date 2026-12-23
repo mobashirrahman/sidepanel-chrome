@@ -63,20 +63,20 @@ function isDesktopUaHost(domain) {
 }
 
 /**
- * Reduces a hostname to its registrable domain (last two labels), because
- * pinned sites routinely redirect across their own subdomains and DNR only
- * matches what requestDomains lists: www.twitch.tv -> m.twitch.tv,
+ * Reduces a hostname to its registrable domain, because pinned sites routinely
+ * redirect across their own subdomains and DNR only matches what
+ * requestDomains lists: www.twitch.tv -> m.twitch.tv,
  * maps.google.com -> consent.google.com, mail.yahoo.com -> login.yahoo.com.
  * DNR matches subdomains of listed domains, so the registrable domain covers
  * the whole login/consent/mobile-redirect chain while staying scoped to what
- * the user pinned. IPs and single-label hosts pass through untouched.
- * (Two-label approximation: good enough for real site domains.)
+ * the user pinned. The public suffix list (psl.js) says where that boundary
+ * is: taking the last two labels would turn www.example.co.uk into all of
+ * co.uk, and someone.github.io into everyone's github.io. Anything without a
+ * registrable domain (IPs, single-label hosts) passes through untouched.
  */
 function registrableDomain(hostname) {
-  if (!hostname || hostname === 'localhost') return hostname;
-  if (/^\d+\.\d+\.\d+\.\d+$/.test(hostname) || hostname.includes(':')) return hostname;
-  const parts = hostname.split('.');
-  return parts.length > 2 ? parts.slice(-2).join('.') : hostname;
+  if (!hostname || /^[\d.]+$/.test(hostname) || hostname.includes(':')) return hostname;
+  return globalThis.psl.get(hostname) || hostname;
 }
 
 /** Unique registrable domains from pinned sites plus the AI provider and search engine. */

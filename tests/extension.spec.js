@@ -392,6 +392,10 @@ test.describe('frame rule domains', () => {
           ip: f('127.0.0.1'),
           localhost: f('localhost'),
           short: f('example.com'),
+          ukSite: f('www.example.co.uk'),
+          hosted: f('someone.github.io'),
+          hostedDeep: f('a.my-app.vercel.app'),
+          underscore: f('my_team.example.com'),
         };
       });
       expect(cases).toEqual({
@@ -401,7 +405,28 @@ test.describe('frame rule domains', () => {
         ip: '127.0.0.1',
         localhost: 'localhost',
         short: 'example.com',
+        ukSite: 'example.co.uk',
+        hosted: 'someone.github.io',
+        hostedDeep: 'my-app.vercel.app',
+        underscore: 'example.com',
       });
+    });
+
+    test('a pin under a shared suffix does not cover its neighbours', async ({ page, serviceWorker, extensionId }) => {
+      await openPanel(page, extensionId);
+      await page.evaluate(() => globalThis.SidekickFrameRules.sync([
+        { url: 'https://www.example.co.uk/' }, { url: 'https://someone.github.io/' },
+      ]));
+      const matches = (url) => serviceWorker.evaluate(async (u) => {
+        const { matchedRules } = await chrome.declarativeNetRequest.testMatchOutcome({
+          url: u, type: 'sub_frame', initiator: 'https://x.example/', method: 'get',
+        });
+        return matchedRules.length > 0;
+      }, url);
+      expect(await matches('https://login.example.co.uk/')).toBe(true);
+      expect(await matches('https://someone.github.io/')).toBe(true);
+      expect(await matches('https://www.bank.co.uk/')).toBe(false);
+      expect(await matches('https://other.github.io/')).toBe(false);
     });
 
     test('redirect chains stay inside the ruleset', async ({ page, serviceWorker, extensionId }) => {

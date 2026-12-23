@@ -19,7 +19,7 @@ const EDITIONS = {
   chrome: {
     manifest: 'manifest.json',
     files: [
-      'background.js', 'frame-rules.js', 'workspaces.js', 'sites.js',
+      'background.js', 'psl.js', 'frame-rules.js', 'workspaces.js', 'sites.js',
       'fill.js', 'panel-fill.js', 'prompts.js', 'prompt-list.js', 'sidepanel.html', 'sidepanel.css', 'sidepanel.js',
       'onboarding.html', 'onboarding.js', ...ICONS,
     ],
